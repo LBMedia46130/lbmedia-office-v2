@@ -59,6 +59,7 @@ export type PublicationStatus =
 
 export type Publication = {
   id: string;
+  linkedin_revision?: number;
   news_id: string | null;
   // Identifiant commun aux déclinaisons d’une publication ponctuelle.
   // Null pour les publications existantes et les actualités mensuelles.

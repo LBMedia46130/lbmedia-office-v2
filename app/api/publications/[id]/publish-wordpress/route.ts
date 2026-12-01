@@ -1,3 +1,4 @@
+import { linkedInMode, editLinkedIn, assertLinkedInEditable } from "@/lib/linkedin-workflow";
 import { NextResponse } from "next/server";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -1343,8 +1344,8 @@ export async function POST(
       );
     }
 
-    let linkedPublicationsUpdated =
-      0;
+    let linkedPublicationsUpdated = 0;
+    let linkedInLinkDeferred = false;
 
     if (publication.news_id) {
       const {
@@ -1366,6 +1367,7 @@ export async function POST(
           "channel",
           "website"
         )
+        .neq("channel", linkedInMode() === "legacy" ? "website" : "linkedin")
         .select("id");
 
       if (linkedUpdateError) {
@@ -1393,6 +1395,15 @@ export async function POST(
       linkedPublicationsUpdated =
         linkedPublications?.length ??
         0;
+
+      if (linkedInMode() === "transactional") {
+        const { data: linkedInRows, error: linkedInReadError } = await supabaseAdmin.from("publications").select("*").eq("news_id", publication.news_id).eq("channel", "linkedin");
+        linkedInLinkDeferred = !!linkedInReadError;
+        for (const row of linkedInRows ?? []) {
+          try { await assertLinkedInEditable(row); await editLinkedIn(row, { link_url: wordpressUrlValue }); linkedPublicationsUpdated++; }
+          catch { linkedInLinkDeferred = true; }
+        }
+      } else if (linkedInMode() === "paused") linkedInLinkDeferred = true;
 
       const {
         error:
@@ -1451,7 +1462,8 @@ export async function POST(
       wordpress_media_id:
         wordpressImage?.id ??
         null,
-      message:
+      linkedin_link_sync_deferred: linkedInLinkDeferred,
+      message: linkedInLinkDeferred ? "Brouillon WordPress enregistré. Le lien LinkedIn est conservé ; synchronisation différée pour protéger la diffusion." :
         hasExistingWordPressPost
           ? "Brouillon Elementor mis à jour et lien synchronisé avec les déclinaisons."
           : "Brouillon Elementor créé et lien synchronisé avec les déclinaisons.",

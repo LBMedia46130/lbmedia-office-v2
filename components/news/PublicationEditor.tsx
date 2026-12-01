@@ -1,8 +1,12 @@
 "use client";
+import LinkedInHistoryPanel from "@/components/news/LinkedInHistoryPanel";
+import type { LinkedInHistory } from "@/lib/linkedin-contract";
+
 
 import {
   useEffect,
   useState,
+  useRef,
 } from "react";
 import { useRouter } from "next/navigation";
 
@@ -70,6 +74,11 @@ export default function PublicationEditor({
   label,
 }: PublicationEditorProps) {
   const router = useRouter();
+  const [revision, setRevision] = useState(publication.linkedin_revision);
+  const [linkedInHistory, setLinkedInHistory] = useState<LinkedInHistory | null>(null);
+  const [historyRefresh, setHistoryRefresh] = useState(0);
+  const publishLock = useRef(false);
+  const publishRequest = useRef<{ revision: number; requestId: string } | null>(null);
 
   const [brief, setBrief] = useState(
     publication.brief ?? ""
@@ -120,14 +129,14 @@ export default function PublicationEditor({
   );
 
   const [
-    imageUrl,
+    editableImageUrl,
     setImageUrl,
   ] = useState(
     publication.image_url ?? ""
   );
 
   const [
-    imageAlt,
+    editableImageAlt,
     setImageAlt,
   ] = useState(
     publication.image_alt ?? ""
@@ -266,6 +275,8 @@ export default function PublicationEditor({
   const channel =
     publication.channel as PublicationChannel;
 
+  const imageUrl = channel === "linkedin" && linkedInHistory?.visualLocked ? linkedInHistory.effectiveImageUrl ?? "" : editableImageUrl;
+  const imageAlt = channel === "linkedin" && linkedInHistory?.visualLocked ? linkedInHistory.effectiveImageAlt ?? "" : editableImageAlt;
   const supportsVisual =
      channel === "linkedin" ||
   channel === "facebook" ||
@@ -282,6 +293,7 @@ export default function PublicationEditor({
       | null = scheduledAt
   ) {
     return {
+      ...(channel === "linkedin" && linkedInHistory?.mode === "transactional" ? { linkedin_revision: revision } : {}),
       title,
       brief,
       content,
@@ -298,7 +310,7 @@ export default function PublicationEditor({
         metaDescription,
       // Pour un groupe, les images sont synchronisées uniquement
       // par l’API generate-visual, jamais par le formulaire.
-      ...(publication.group_id
+      ...(publication.group_id || (channel === "linkedin" && linkedInHistory?.visualLocked)
         ? {}
         : {
             image_url: imageUrl || null,
@@ -560,6 +572,9 @@ export default function PublicationEditor({
   }
 
   async function markAsPublished() {
+    if (channel === "linkedin" && linkedInHistory?.mode !== "legacy") {
+      setError("Utilise la publication LinkedIn sécurisée et son historique."); return;
+    }
     if (
       channel !== "linkedin" &&
       channel !== "facebook" &&
@@ -618,6 +633,7 @@ export default function PublicationEditor({
   }
 
   async function publishLinkedIn() {
+    if (publishLock.current || linkedInBlocked) return;
     if (channel !== "linkedin") {
       return;
     }
@@ -652,6 +668,7 @@ export default function PublicationEditor({
       return;
     }
 
+    publishLock.current = true;
     setIsPublishingLinkedIn(
       true
     );
@@ -660,22 +677,25 @@ export default function PublicationEditor({
     setError(null);
 
     try {
-      await updatePublication(
-        status,
-        scheduledAt
-      );
+      const saved = await updatePublication(status, scheduledAt);
+      if (saved.linkedin_revision !== undefined && publishRequest.current?.revision !== saved.linkedin_revision) {
+        publishRequest.current = { revision: saved.linkedin_revision, requestId: crypto.randomUUID() };
+      }
 
       const response =
         await fetch(
           `/api/publications/${publication.id}/publish-linkedin`,
           {
             method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ revision: saved.linkedin_revision, request_id: publishRequest.current?.requestId }),
           }
         );
 
       const result =
         await response.json();
 
+      if (result.publication) syncFields(result.publication);
       if (
         !response.ok ||
         !result.success
@@ -709,6 +729,8 @@ export default function PublicationEditor({
           : "Une erreur est survenue."
       );
     } finally {
+      publishLock.current = false;
+      setHistoryRefresh(n => n + 1);
       setIsPublishingLinkedIn(
         false
       );
@@ -1421,6 +1443,8 @@ export default function PublicationEditor({
   function syncFields(
     updatedPublication: Publication
   ) {
+    setRevision(updatedPublication.linkedin_revision);
+    setHistoryRefresh(n => n + 1);
     setBrief(updatedPublication.brief ?? "");
 
     setTitle(
@@ -1509,6 +1533,8 @@ export default function PublicationEditor({
     );
   }
 
+  const linkedInBlocked = channel === "linkedin" && (!linkedInHistory || linkedInHistory.blocked || linkedInHistory.mode === "paused" ||
+    (linkedInHistory.mode === "transactional" && linkedInHistory.revision !== revision));
   const isBusy =
     isSaving ||
     isGenerating ||
@@ -1520,13 +1546,13 @@ export default function PublicationEditor({
     isPublishingFacebook ||
     isPublishingGoogleBusiness ||
     isPublishingLinkedIn ||
-    isMarkingPublished;
+    isMarkingPublished || linkedInBlocked;
 
   const canEdit =
-    status !== "published";
+    status !== "published" && !linkedInBlocked;
 
   const canPlan =
-    status === "ready";
+    status === "ready" && !linkedInBlocked;
 
   const theme =
     getChannelTheme(
@@ -1580,6 +1606,10 @@ export default function PublicationEditor({
       </div>
 
       <div className="p-5">
+        {channel === "linkedin" && <LinkedInHistoryPanel id={publication.id} revision={revision} status={status}
+          refreshKey={historyRefresh} onHistory={setLinkedInHistory} onPublication={syncFields}
+          onReload={() => { if (window.confirm("Recharger les données serveur ? Les modifications non enregistrées de cet éditeur seront remplacées.")) router.refresh(); }}
+          disabled={isSaving || isPublishingLinkedIn || isChangingStatus} />}
         {status === "ready" ? (
           <StatusPanel
             tone="emerald"
@@ -1627,7 +1657,7 @@ export default function PublicationEditor({
           />
         ) : null}
 
-        {status === "failed" ? (
+        {status === "failed" && (channel !== "linkedin" || linkedInHistory?.mode === "legacy") ? (
           <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-5">
             <p className="text-sm font-bold text-red-900">
               Publication en échec
@@ -1717,7 +1747,7 @@ export default function PublicationEditor({
             </div>
 
             <div className="flex flex-wrap justify-end gap-3">
-              {(channel === "linkedin" ||
+              {((channel === "linkedin" && linkedInHistory?.mode === "legacy") ||
                 channel === "facebook" ||
                 channel ===
                   "google_business") &&
@@ -1891,7 +1921,7 @@ export default function PublicationEditor({
                 </button>
               ) : null}
 
-              {status === "failed" ? (
+              {status === "failed" && channel !== "linkedin" ? (
                 <button
                   type="button"
                   onClick={
@@ -2275,7 +2305,7 @@ export default function PublicationEditor({
                 </p>
               </div>
 
-              {canEdit ? (
+              {canEdit && !(channel === "linkedin" && linkedInHistory?.visualLocked) ? (
                 <button
                   type="button"
                   onClick={
@@ -2340,7 +2370,7 @@ export default function PublicationEditor({
                       }
                       rows={3}
                       disabled={
-                        !canEdit ||
+                        !canEdit || (channel === "linkedin" && Boolean(linkedInHistory?.visualLocked)) ||
                         isBusy ||
                         Boolean(publication.group_id)
                       }

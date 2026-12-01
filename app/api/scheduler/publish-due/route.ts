@@ -1,8 +1,12 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { POST as publishLinkedInPost } from "@/app/api/publications/[id]/publish-linkedin/route";
+import { createHash } from "node:crypto";
+import { linkedInMode } from "@/lib/linkedin-workflow";
+import { linkedInMessage } from "@/lib/linkedin-contract";
 type ScheduledPublication = {
   id: string;
+  linkedin_revision?: number;
   channel: string;
   title: string | null;
   content: string;
@@ -476,7 +480,11 @@ async function publishLinkedIn(
         method: "POST",
         headers: {
           Authorization: `Bearer ${cronSecret}`,
+          "Content-Type": "application/json",
         },
+        body: JSON.stringify({ revision: publication.linkedin_revision, scheduled_at: publication.scheduled_at,
+          request_id: createHash("sha256").update(`linkedin:${publication.id}:${publication.linkedin_revision}:${publication.scheduled_at}`).digest("hex")
+            .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, "$1-$2-$3-$4-$5") }),
       }
     ),
     { params: Promise.resolve({ id: publication.id }) }
@@ -492,6 +500,12 @@ async function publishLinkedIn(
     data = rawResponse;
   }
   if (!response.ok) {
+    if (linkedInMode() === "transactional") return {
+      id: publication.id, channel: "linkedin", success: false,
+      blocked: !!(data && typeof data === "object" && "blocked" in data && data.blocked),
+      message: data && typeof data === "object" && "message" in data && typeof data.message === "string"
+        ? data.message : "Traitement LinkedIn non confirmé ; consulter l’historique.",
+    };
     const details =
       data &&
       typeof data === "object" &&
@@ -617,21 +631,7 @@ async function handleScheduler(
     error,
   } = await supabaseAdmin
     .from("publications")
-    .select(`
-      id,
-      channel,
-      title,
-      content,
-      slug,
-      meta_description,
-      subject,
-      preview_text,
-      link_url,
-      wordpress_post_id,
-      brevo_campaign_id,
-      brevo_send_approved_at,
-      scheduled_at
-    `)
+    .select("*")
     .eq(
       "status",
       "scheduled"
@@ -678,6 +678,11 @@ async function handleScheduler(
     const publication
     of publications
   ) {
+    if (publication.channel === "linkedin" && linkedInMode() === "paused") {
+      results.push({ id: publication.id, channel: "linkedin", success: false, blocked: true,
+        message: "Parcours LinkedIn suspendu ; programmation conservée." });
+      continue;
+    }
     if (
       !channelPublishingIsAllowed(
         publication.channel
@@ -746,16 +751,16 @@ async function handleScheduler(
         Error
           ? publicationError.message
           : "Erreur inconnue";
-      await markFailed(
-        publication.id,
-        message
-      );
+      if (publication.channel !== "linkedin" || linkedInMode() === "legacy") {
+        await markFailed(publication.id, message);
+      }
       results.push({
         id: publication.id,
         channel:
           publication.channel,
         success: false,
-        message,
+        message: publication.channel === "linkedin" && linkedInMode() === "transactional"
+          ? linkedInMessage(publicationError) : message,
       });
     }
   }

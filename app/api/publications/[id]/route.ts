@@ -1,3 +1,5 @@
+import { linkedInMode, editLinkedIn } from "@/lib/linkedin-workflow";
+import { linkedInMessage } from "@/lib/linkedin-contract";
 import { NextResponse } from "next/server";
 
 import {
@@ -9,6 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 
 type UpdatePublicationWithBrief = UpdatePublicationInput & {
   brief?: string | null;
+  linkedin_revision?: number;
 };
 
 type RouteContext = {
@@ -78,15 +81,7 @@ export async function PATCH(
       currentPublicationError,
   } = await supabaseAdmin
     .from("publications")
-    .select(`
-      id,
-      channel,
-      group_id,
-      status,
-      scheduled_at,
-      published_at,
-      brevo_send_approved_at
-    `)
+    .select("*")
     .eq("id", id)
     .maybeSingle();
 
@@ -119,6 +114,8 @@ export async function PATCH(
       }
     );
   }
+
+  if (currentPublication.channel === "linkedin" && linkedInMode() === "paused") return NextResponse.json({ success: false, message: "Le parcours LinkedIn est suspendu." }, { status: 503 });
 
   const nextStatus =
     body.status ??
@@ -359,6 +356,16 @@ export async function PATCH(
   ) {
     updateData.brevo_send_approved_at =
       body.brevo_send_approved_at;
+  }
+
+  if (currentPublication.channel === "linkedin" && linkedInMode() === "transactional") {
+    try {
+      if (body.status === "published" || currentPublication.status === "published") throw new Error("LI_RESET_REQUIRED");
+      delete updateData.published_at;
+      delete updateData.brevo_send_approved_at;
+      const publication = await editLinkedIn(currentPublication, updateData, body.linkedin_revision);
+      return NextResponse.json({ success: true, publication });
+    } catch (error) { return NextResponse.json({ success: false, message: linkedInMessage(error) }, { status: 409 }); }
   }
 
   const {

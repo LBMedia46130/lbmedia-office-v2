@@ -1,0 +1,26 @@
+{
+  "engine": "17.12",
+  "real_connections": 2,
+  "baseline_without_guards": {
+    "p50_ms": 0.25,
+    "p95_ms": 0.44
+  },
+  "checks": [
+    "two independent sessions: exactly one reservation committed",
+    "two independent sessions: exactly one authorization to issue the external POST",
+    "unrelated support remains writable while LinkedIn is sending outside SQL",
+    "competing editor cannot change reserved snapshot",
+    "delete waiting before statement observes newly committed reservation",
+    "real scheduler selection becomes stale after another session reschedules",
+    "mutex contention measured with real transactions",
+    "contended writes fail safely after bounded lock timeout",
+    "logical snapshot/restore of fictitious data preserves publications, attempts, events and visuals"
+  ],
+  "reservation_wait_ms": 159.76,
+  "edit_during_external_phase_ms": 0.99,
+  "uncontended_edit_p50_ms": 0.33,
+  "uncontended_edit_p95_ms": 0.47,
+  "edit_with_150ms_held_transaction_ms": 159.33,
+  "bounded_lock_timeout_ms": 3013,
+  "backup_restore_verified": true
+}

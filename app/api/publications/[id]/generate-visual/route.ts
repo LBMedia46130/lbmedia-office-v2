@@ -1,3 +1,5 @@
+import { linkedInVisualContext, linkedInRpc, editLinkedIn, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
+import type { Publication } from "@/lib/news";
 import OpenAI from "openai";
 
 import {
@@ -158,33 +160,7 @@ export async function POST(
 
       .from("publications")
 
-      .select(
-
-        `
-
-          id,
-
-          news_id,
-
-          group_id,
-
-          status,
-
-          channel,
-
-          title,
-
-          content,
-
-          hashtags,
-
-          image_url,
-
-          image_alt
-
-        `
-
-      )
+      .select("*")
 
       .eq("id", id)
 
@@ -293,6 +269,8 @@ export async function POST(
     // Les membres d'un groupe partagent une seule image.
     // On refuse de régénérer un visuel si un support est déjà publié :
     // cela évite une divergence avec l'image déjà envoyée sur un réseau.
+    const visualContext = await linkedInVisualContext(publication);
+    if (visualContext.locked) throw new LinkedInWorkflowError({ message: "LI_VISUAL_LOCKED" });
     const groupId = publication.group_id as string | null;
     // Capturer les valeurs après le contrôle d'existence : TypeScript
     // conserve ainsi leur type à l'intérieur de la fonction asynchrone.
@@ -300,6 +278,8 @@ export async function POST(
     const publicationStatus = publication.status;
 
     async function checkGroupCanUpdate() {
+      const currentContext = await linkedInVisualContext(publication);
+      if (currentContext.locked) throw new LinkedInWorkflowError({ message: "LI_VISUAL_LOCKED" });
       if (!groupId || publicationNewsId) {
         if (publicationStatus === "published") {
           throw new Error(
@@ -1075,6 +1055,17 @@ Le résultat final doit être immédiatement identifiable comme une illustration
       updated_at: new Date().toISOString(),
     };
 
+    if (groupId && visualContext.revisions) {
+      const updatedMembers = await linkedInRpc<Publication[]>("update_linkedin_shared_visual", {
+        p_publication_id: id, p_expected_revisions: visualContext.revisions, p_image_url: imageUrl, p_image_alt: imageAlt,
+      });
+      return NextResponse.json({ success: true, image_url: imageUrl, image_alt: imageAlt,
+        publication: updatedMembers.find(member => member.id === id), linked_count: updatedMembers.length });
+    }
+    if (!groupId && publication.channel === "linkedin" && visualContext.revisions) {
+      const updated = await editLinkedIn(publication, updateValues, visualContext.revisions[id]);
+      return NextResponse.json({ success: true, image_url: imageUrl, image_alt: imageAlt, publication: updated });
+    }
     if (groupId && !publication.news_id) {
       // Une seule requête de mise à jour pour tous les brouillons liés.
       const { data: updatedMembers, error: updateError } = await supabaseAdmin
@@ -1126,6 +1117,7 @@ Le résultat final doit être immédiatement identifiable comme une illustration
     });
 
   } catch (error) {
+    if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
 
     console.error(
 

@@ -1,38 +1,9 @@
 import { NextResponse } from "next/server";
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { linkedInActor } from "@/lib/linkedin-auth";
+import { linkedInMode } from "@/lib/linkedin-workflow";
+import { publishTransactionalLinkedIn } from "@/lib/linkedin-publish";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
-
-async function isAuthorizedToPublish(request: Request): Promise<boolean> {
-  const cronSecret = process.env.CRON_SECRET;
-  const authorization = request.headers.get("authorization");
-  if (cronSecret && authorization === `Bearer ${cronSecret}`) {
-    return true;
-  }
-
-  const allowedUserId = process.env.OFFICE_ALLOWED_USER_ID;
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!allowedUserId || !supabaseUrl || !supabaseKey) {
-    return false;
-  }
-
-  const cookieStore = await cookies();
-  const supabase = createServerClient(supabaseUrl, supabaseKey, {
-    cookies: {
-      getAll() {
-        return cookieStore.getAll();
-      },
-      setAll() {
-        // La mise à jour des cookies est gérée par le proxy Supabase.
-      },
-    },
-  });
-
-  const { data: { user }, error } = await supabase.auth.getUser();
-  return !error && user?.id === allowedUserId;
-}
 
 type RouteContext = {
   params: Promise<{
@@ -128,10 +99,12 @@ async function uploadImageToLinkedIn({
   accessToken,
   organizationUrn,
   imageUrl,
+  signal = AbortSignal.timeout(30_000),
 }: {
   accessToken: string;
   organizationUrn: string;
   imageUrl: string;
+  signal?: AbortSignal;
 }) {
   const headers =
     buildLinkedInHeaders(
@@ -142,7 +115,7 @@ async function uploadImageToLinkedIn({
     await fetch(
       `${LINKEDIN_API_BASE}/images?action=initializeUpload`,
       {
-        method: "POST",
+        method: "POST", signal, redirect: "error",
         headers,
         body: JSON.stringify({
           initializeUploadRequest: {
@@ -196,11 +169,16 @@ async function uploadImageToLinkedIn({
     );
   }
 
+  const target = new URL(uploadUrl);
+  if (target.protocol !== "https:" || target.username || target.password || (target.port && target.port !== "443") ||
+    !(target.hostname.endsWith(".licdn.com") || target.hostname === "api.linkedin.com" || target.hostname.endsWith(".linkedin.com"))) {
+    throw new Error("Destination du visuel LinkedIn non autorisée.");
+  }
   const sourceImageResponse =
     await fetch(
       imageUrl,
       {
-        method: "GET",
+        method: "GET", signal, redirect: "error",
         cache: "no-store",
       }
     );
@@ -226,7 +204,7 @@ async function uploadImageToLinkedIn({
     await fetch(
       uploadUrl,
       {
-        method: "PUT",
+        method: "PUT", signal, redirect: "error",
         headers: {
           Authorization:
             `Bearer ${accessToken}`,
@@ -270,7 +248,7 @@ async function uploadImageToLinkedIn({
           imageUrn
         )}`,
         {
-          method: "GET",
+          method: "GET", signal, redirect: "error",
           headers,
           cache: "no-store",
         }
@@ -321,7 +299,8 @@ export async function POST(
   request: Request,
   context: RouteContext
 ) {
-  if (!(await isAuthorizedToPublish(request))) {
+  const actor = await linkedInActor(request, true);
+  if (!actor) {
     return NextResponse.json(
       { success: false, message: "Accès non autorisé." },
       { status: 401 }
@@ -331,6 +310,9 @@ export async function POST(
   const { id } =
     await context.params;
 
+  const mode = linkedInMode();
+  if (mode === "paused") return NextResponse.json({ success: false, blocked: true, message: "Le parcours LinkedIn est suspendu." }, { status: 503 });
+  if (mode === "transactional") return publishTransactionalLinkedIn(request, id, actor, uploadImageToLinkedIn);
   try {
     const {
       data: publication,

@@ -1,3 +1,4 @@
+import { linkedInMode, editLinkedIn, assertLinkedInEditable, linkedInVisualContext, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
 
@@ -566,6 +567,10 @@ export async function POST(
     );
   }
 
+  try { await assertLinkedInEditable(publication); } catch (error) {
+    return NextResponse.json({ success: false, message: error instanceof Error ? error.message : "Parcours LinkedIn indisponible." }, { status: 409 });
+  }
+
   const channel =
     publication.channel as PublicationChannel;
 
@@ -956,15 +961,20 @@ N'utilise aucun bloc Markdown.
       }
     }
 
+    if (channel === "linkedin" && linkedInMode() === "transactional" && (await linkedInVisualContext(publication)).locked) {
+      delete updateData.image_url; delete updateData.image_alt;
+    }
     const {
       data: updatedPublication,
       error: updateError,
-    } = await supabaseAdmin
+    } = (publication.channel === "linkedin" && linkedInMode() === "transactional"
+      ? { data: await editLinkedIn(publication, updateData), error: null }
+      : await supabaseAdmin
       .from("publications")
       .update(updateData)
       .eq("id", id)
       .select("*")
-      .single();
+      .single());
 
     if (updateError) {
       throw new Error(
@@ -978,6 +988,7 @@ N'utilise aucun bloc Markdown.
         updatedPublication,
     });
   } catch (error) {
+    if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
     console.error(
       "Publication generation error:",
       error

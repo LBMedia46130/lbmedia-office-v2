@@ -1,3 +1,4 @@
+import { linkedInMode, editLinkedIn, assertLinkedInEditable, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
 
@@ -51,7 +52,7 @@ export async function POST(
     } = await supabaseAdmin
       .from("publications")
       .select(
-        "id, channel, title, content, follow_up_text"
+        `id, channel, title, content, follow_up_text, status, ${linkedInMode() === "transactional" ? "linkedin_revision" : "id"}`
       )
       .eq("id", id)
       .maybeSingle();
@@ -76,6 +77,8 @@ export async function POST(
         }
       );
     }
+
+    await assertLinkedInEditable(publication);
 
     if (
       publication.channel !==
@@ -236,7 +239,14 @@ Si le sujet concerne la radio, n'invente aucune fréquence, aucun nombre de spot
       data:
         updatedPublication,
       error: updateError,
-    } = await supabaseAdmin
+    } = (publication.channel === "linkedin" && linkedInMode() === "transactional"
+      ? { data: await editLinkedIn(publication, {
+        follow_up_text:
+          followUpText,
+        updated_at:
+          new Date().toISOString(),
+      }), error: null }
+      : await supabaseAdmin
       .from("publications")
       .update({
         follow_up_text:
@@ -246,7 +256,7 @@ Si le sujet concerne la radio, n'invente aucune fréquence, aucun nombre de spot
       })
       .eq("id", id)
       .select("*")
-      .maybeSingle();
+      .maybeSingle());
 
     if (updateError) {
       throw new Error(
@@ -268,6 +278,7 @@ Si le sujet concerne la radio, n'invente aucune fréquence, aucun nombre de spot
         updatedPublication,
     });
   } catch (error) {
+    if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
     console.error(
       "LinkedIn follow-up generation error:",
       error
