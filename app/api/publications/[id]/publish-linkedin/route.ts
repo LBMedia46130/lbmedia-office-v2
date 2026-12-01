@@ -1,6 +1,38 @@
 import { NextResponse } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+
+async function isAuthorizedToPublish(request: Request): Promise<boolean> {
+  const cronSecret = process.env.CRON_SECRET;
+  const authorization = request.headers.get("authorization");
+  if (cronSecret && authorization === `Bearer ${cronSecret}`) {
+    return true;
+  }
+
+  const allowedUserId = process.env.OFFICE_ALLOWED_USER_ID;
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!allowedUserId || !supabaseUrl || !supabaseKey) {
+    return false;
+  }
+
+  const cookieStore = await cookies();
+  const supabase = createServerClient(supabaseUrl, supabaseKey, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll() {
+        // La mise à jour des cookies est gérée par le proxy Supabase.
+      },
+    },
+  });
+
+  const { data: { user }, error } = await supabase.auth.getUser();
+  return !error && user?.id === allowedUserId;
+}
 
 type RouteContext = {
   params: Promise<{
@@ -286,9 +318,16 @@ async function uploadImageToLinkedIn({
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: RouteContext
 ) {
+  if (!(await isAuthorizedToPublish(request))) {
+    return NextResponse.json(
+      { success: false, message: "Accès non autorisé." },
+      { status: 401 }
+    );
+  }
+
   const { id } =
     await context.params;
 

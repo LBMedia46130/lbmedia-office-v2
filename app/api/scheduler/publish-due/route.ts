@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { POST as publishLinkedInPost } from "@/app/api/publications/[id]/publish-linkedin/route";
 type ScheduledPublication = {
   id: string;
   channel: string;
@@ -449,8 +450,7 @@ async function sendBrevo(
   };
 }
 async function publishLinkedIn(
-  publication: ScheduledPublication,
-  request: Request
+  publication: ScheduledPublication
 ): Promise<PublicationResult> {
   if (
     publication.channel !== "linkedin"
@@ -463,16 +463,23 @@ async function publishLinkedIn(
         "Canal LinkedIn invalide.",
     };
   }
-  const publishUrl = new URL(
-    `/api/publications/${publication.id}/publish-linkedin`,
-    request.url
-  );
-  const response = await fetch(
-    publishUrl,
-    {
-      method: "POST",
-      cache: "no-store",
-    }
+  const cronSecret = process.env.CRON_SECRET;
+  if (!cronSecret) {
+    throw new Error("CRON_SECRET n'est pas configuré.");
+  }
+  // Appel local uniquement : aucun fetch, hôte entrant ou redirect ne peut
+  // transmettre le secret. L'URL décrit la requête sans être contactée.
+  const response = await publishLinkedInPost(
+    new Request(
+      `http://localhost/api/publications/${encodeURIComponent(publication.id)}/publish-linkedin`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cronSecret}`,
+        },
+      }
+    ),
+    { params: Promise.resolve({ id: publication.id }) }
   );
   const rawResponse =
     await response.text();
@@ -729,8 +736,7 @@ async function handleScheduler(
       ) {
         results.push(
           await publishLinkedIn(
-            publication,
-            request
+            publication
           )
         );
       }
