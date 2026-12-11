@@ -35,6 +35,27 @@ export type UpdateNewsInput = {
   source_url?: string | null;
 };
 
+export const articleRevisionMetadataFields = [
+  "title",
+  "slug",
+  "seo_title",
+  "meta_description",
+  "focus_keyword",
+  "secondary_keywords",
+  "image_alt",
+] as const;
+
+export type ArticleRevisionMetadataField =
+  (typeof articleRevisionMetadataFields)[number];
+
+export type ArticleRevisionVersion =
+  Record<ArticleRevisionMetadataField, string> & { content: string };
+
+export type ArticleRevisionChanges =
+  Partial<ArticleRevisionVersion> & { content: string };
+
+export const articleRevisionInstructionLimit = 2000;
+
 export const publicationChannels = [
   "website",
   "brevo",

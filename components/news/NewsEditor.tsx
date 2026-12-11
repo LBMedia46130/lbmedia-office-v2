@@ -6,11 +6,14 @@ import {
   useState,
 } from "react";
 
-import type {
-  News,
-  NewsStatus,
-  Publication,
-  PublicationChannel,
+import {
+  articleRevisionInstructionLimit,
+  type ArticleRevisionChanges,
+  type ArticleRevisionVersion,
+  type News,
+  type NewsStatus,
+  type Publication,
+  type PublicationChannel,
 } from "@/lib/news";
 
 type PublicationTarget = {
@@ -104,7 +107,7 @@ export default function NewsEditor({
     useState(news.title);
 
   const [content, setContent] =
-    useState(news.content);
+    useState(news.content ?? "");
 
   const [status, setStatus] =
     useState(news.status);
@@ -194,6 +197,18 @@ export default function NewsEditor({
 
   const [error, setError] =
     useState<string | null>(null);
+
+  const [revisionInstructions, setRevisionInstructions] = useState("");
+  const [isRevisingArticle, setIsRevisingArticle] = useState(false);
+  const [revisionHistory, setRevisionHistory] = useState<ArticleRevisionVersion[]>([]);
+  const [revisionNotice, setRevisionNotice] = useState("");
+  const [revisionError, setRevisionError] = useState("");
+  const [declinationsToReview, setDeclinationsToReview] = useState<PublicationChannel[]>([]);
+
+  const canReviseArticle =
+    news.status !== "published" &&
+    websitePublication.status !== "published" &&
+    status !== "published";
 
   function validatePlanning() {
     if (
@@ -318,6 +333,7 @@ export default function NewsEditor({
     event: FormEvent
   ) {
     event.preventDefault();
+    if (isBusy) return;
 
     setIsSaving(true);
     setError(null);
@@ -342,6 +358,92 @@ export default function NewsEditor({
     } finally {
       setIsSaving(false);
     }
+  }
+
+  function applyArticleVersion(version: ArticleRevisionVersion) {
+    setContent(version.content);
+    setTitle(version.title);
+    setSlug(version.slug);
+    setSeoTitle(version.seo_title);
+    setMetaDescription(version.meta_description);
+    setFocusKeyword(version.focus_keyword);
+    setSecondaryKeywords(version.secondary_keywords);
+    setImageAlt(version.image_alt);
+  }
+
+  async function reviseArticle() {
+    if (isBusy || !canReviseArticle || !content.trim() || !revisionInstructions.trim()) return;
+
+    const current: ArticleRevisionVersion = {
+      content,
+      title,
+      slug,
+      seo_title: seoTitle,
+      meta_description: metaDescription,
+      focus_keyword: focusKeyword,
+      secondary_keywords: secondaryKeywords,
+      image_alt: imageAlt,
+    };
+
+    setIsRevisingArticle(true);
+    setRevisionNotice("");
+    setRevisionError("");
+    setMessage(null);
+    setError(null);
+    try {
+      const response = await fetch(`/api/news/${news.id}/revise-article`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          article: current,
+          instructions: revisionInstructions.trim(),
+          sourceUrl,
+        }),
+        signal: AbortSignal.timeout(55_000),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.message ?? "Impossible de retravailler l’article.");
+      }
+
+      const changes: ArticleRevisionChanges = result.changes;
+      const { content: revisedContent, ...metadataChanges } = changes;
+      if (revisedContent === current.content.trim() && !Object.keys(metadataChanges).length) {
+        setRevisionNotice("Pénélope n’a proposé aucune modification.");
+        return;
+      }
+
+      setRevisionHistory((history) => [...history, current]);
+      applyArticleVersion({ ...current, ...changes });
+      setDeclinationsToReview(result.declinations);
+      setRevisionInstructions("");
+      setRevisionNotice(
+        Object.keys(metadataChanges).length
+          ? "Article retravaillé. Vérifie aussi le titre et les champs SEO/GEO avant d’enregistrer."
+          : "Article retravaillé. Relis le résultat avant de l’enregistrer."
+      );
+    } catch (revisionFailure) {
+      setRevisionError(
+        revisionFailure instanceof DOMException && revisionFailure.name === "TimeoutError"
+          ? "Pénélope met trop de temps à répondre. Réessaie dans un instant."
+          : revisionFailure instanceof Error
+            ? revisionFailure.message
+            : "Impossible de retravailler l’article."
+      );
+    } finally {
+      setIsRevisingArticle(false);
+    }
+  }
+
+  function restorePreviousArticle() {
+    const previous = revisionHistory.at(-1);
+    if (!previous || isBusy || !canReviseArticle) return;
+
+    applyArticleVersion(previous);
+    setRevisionHistory(revisionHistory.slice(0, -1));
+    if (revisionHistory.length === 1) setDeclinationsToReview([]);
+    setRevisionError("");
+    setRevisionNotice("Version précédente restaurée dans l’éditeur.");
   }
 
   async function generateArticle() {
@@ -429,6 +531,9 @@ export default function NewsEditor({
       setMessage(
         "Article et éléments SEO/GEO générés. Relis et ajuste avant de préparer les déclinaisons."
       );
+      setRevisionHistory([]);
+      setRevisionNotice("");
+      setRevisionError("");
 
       router.refresh();
     } catch (generationError) {
@@ -936,6 +1041,7 @@ export default function NewsEditor({
     isDeleting ||
     isPreparingCommunication ||
     isGeneratingArticle ||
+    isRevisingArticle ||
     isGeneratingVisual ||
     isPublishingWordPressDraft ||
     isPublishingWordPressLive;
@@ -1180,6 +1286,56 @@ export default function NewsEditor({
               className="mt-2 w-full resize-y rounded-xl border border-slate-300 bg-slate-50/40 px-4 py-4 text-sm leading-7 text-slate-950 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-50 disabled:opacity-60"
             />
           </div>
+
+          {canReviseArticle ? (
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4">
+              <label htmlFor="revisionInstructions" className="block text-sm font-semibold text-slate-900">
+                Instructions pour Pénélope
+              </label>
+              <textarea
+                id="revisionInstructions"
+                value={revisionInstructions}
+                onChange={(event) => setRevisionInstructions(event.target.value)}
+                placeholder="Raccourcis l’introduction et ajoute un exemple destiné aux artisans."
+                rows={3}
+                maxLength={articleRevisionInstructionLimit}
+                disabled={isBusy}
+                className="mt-2 w-full resize-y rounded-xl border border-indigo-200 bg-white px-4 py-3 text-sm text-slate-950 outline-none transition focus:border-indigo-500 focus:ring-4 focus:ring-indigo-100 disabled:opacity-60"
+              />
+              <div className="mt-3 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={reviseArticle}
+                  disabled={isBusy || !content.trim() || !revisionInstructions.trim()}
+                  className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isRevisingArticle ? "Pénélope retravaille l’article…" : "Retravailler le contenu"}
+                </button>
+                {revisionHistory.length ? (
+                  <button
+                    type="button"
+                    onClick={restorePreviousArticle}
+                    disabled={isBusy}
+                    className="rounded-xl border border-indigo-200 bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    Restaurer la version précédente
+                  </button>
+                ) : null}
+              </div>
+              {revisionNotice ? (
+                <p role="status" className="mt-3 text-sm text-indigo-900">{revisionNotice}</p>
+              ) : null}
+              {revisionError ? (
+                <p role="alert" className="mt-3 text-sm font-medium text-red-700">{revisionError}</p>
+              ) : null}
+              {declinationsToReview.length ? (
+                <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  Vérifie la cohérence des déclinaisons déjà préparées avec l’article retravaillé
+                  ({declinationsToReview.map(getChannelLabel).join(", ")}).
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           <div>
             <label
