@@ -104,6 +104,9 @@ export async function GET(
       success: true,
       trace: {
         ...data,
+        sent_proposal_url: data.sent_attachment_url
+          ? `/api/audit-prospections/${data.id}/preview-pdf?kind=sent-proposal`
+          : null,
         sent_client_report_url: clientReportUrl,
         sent_client_report_unavailable: clientReportUnavailable,
       },

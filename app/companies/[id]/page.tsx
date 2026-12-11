@@ -11,6 +11,7 @@ import AuditProspectionGenerator from "@/components/companies/AuditProspectionGe
 import AuditProspectionEditor from "@/components/companies/AuditProspectionEditor";
 import AuditProspectionAssets from "@/components/companies/AuditProspectionAssets";
 import AuditProspectionSendButton from "@/components/companies/AuditProspectionSendButton";
+import { auditReportSource, proposalPdfSource } from "@/lib/audit-prospection-pdfs";
 import AuditProspectionFollowUp from "@/components/companies/AuditProspectionFollowUp";
 import PipelineBadge from "@/components/ui/PipelineBadge";
 import {
@@ -607,6 +608,7 @@ export default async function CompanyPage({
                       </div>
                     )}
                     <AuditProspectionAssets
+                      hasBeenSent={Boolean(latestProspection.sent_at)}
                       prospectionId={
                         latestProspection.id
                       }
@@ -625,6 +627,11 @@ export default async function CompanyPage({
                       }
                     />
                     <AuditProspectionSendButton
+                      key={latestProspection.id}
+                      auditPdfSource={latestFullAudit
+                        ? auditReportSource(latestProspection, company.name || "Entreprise", latestFullAudit)
+                        : null}
+                      proposalPdfSource={proposalPdfSource(latestProspection, company, latestFullAudit)}
                       prospectionId={
                         latestProspection.id
                       }

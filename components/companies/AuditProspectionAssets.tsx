@@ -15,6 +15,7 @@ type ProposalType =
   | "new_website";
 
 type AuditProspectionAssetsProps = {
+  hasBeenSent: boolean;
   prospectionId: string;
 
   proposalType:
@@ -179,6 +180,7 @@ function getPresentationContent(
 }
 
 export default function AuditProspectionAssets({
+  hasBeenSent,
   prospectionId,
   proposalType,
   initialBeforeImageUrl,
@@ -1095,16 +1097,20 @@ export default function AuditProspectionAssets({
                 PDF généré
               </p>
 
-              <a
-                href={
-                  attachmentUrl
-                }
-                target="_blank"
-                rel="noreferrer"
-                className="mt-1 inline-block text-sm font-semibold text-indigo-600 transition hover:text-indigo-700"
-              >
-                Voir le PDF
-              </a>
+              {hasBeenSent ? (
+                <a
+                  href={`/api/audit-prospections/${prospectionId}/preview-pdf?kind=stored-proposal`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-block text-sm font-semibold text-indigo-600 transition hover:text-indigo-700"
+                >
+                  Voir le PDF
+                </a>
+              ) : (
+                <p className="mt-1 text-sm text-slate-500">
+                  Le PDF est consultable dans la section d’envoi.
+                </p>
+              )}
             </>
           ) : (
             <p className="text-sm text-slate-500">

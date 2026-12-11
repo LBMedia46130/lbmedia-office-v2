@@ -13,6 +13,8 @@ type ProposalType =
   | "new_website";
 type AuditProspectionSendButtonProps = {
   prospectionId: string;
+  auditPdfSource: string | null;
+  proposalPdfSource: string;
   status:
     | "draft"
     | "ready"
@@ -41,6 +43,8 @@ type EditStateEventDetail = {
   isDirty: boolean;
   isSaving: boolean;
 };
+type PdfKind = "audit" | "proposal";
+type PdfPreview = { source: string | null; token: string };
 type SendTrace = {
   recipient_email:
     | string
@@ -57,7 +61,7 @@ type SendTrace = {
   sent_html_content:
     | string
     | null;
-  sent_attachment_url:
+  sent_proposal_url:
     | string
     | null;
   sent_client_report_attached:
@@ -71,6 +75,8 @@ type SendTrace = {
 };
 export default function AuditProspectionSendButton({
   prospectionId,
+  auditPdfSource,
+  proposalPdfSource,
   status,
   proposalType = null,
   recipientEmail,
@@ -138,6 +144,8 @@ export default function AuditProspectionSendButton({
     setAttachClientReport,
   ] =
     useState(true);
+  const [previews, setPreviews] = useState<Partial<Record<PdfKind, PdfPreview>>>({});
+  const [previewing, setPreviewing] = useState<PdfKind | null>(null);
   useEffect(() => {
     function handleEditState(
       event: Event
@@ -347,7 +355,7 @@ export default function AuditProspectionSendButton({
       sentAt;
     const archivedAttachment =
       trace
-        ?.sent_attachment_url;
+        ?.sent_proposal_url;
     return (
       <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-5">
         <div className="flex flex-col gap-4 sm :flex-row sm :items-start sm :justify-between">
@@ -621,15 +629,71 @@ export default function AuditProspectionSendButton({
     requiresPdf
       ? hasAttachment
       : true;
+  const sources = {
+    audit: auditPdfSource,
+    proposal: hasAttachment ? JSON.stringify([proposalPdfSource, attachmentUrl]) : null,
+  };
+  const currentPreview = (kind: PdfKind) =>
+    previews[kind]?.source === sources[kind] ? previews[kind]?.token : undefined;
+  const auditPreview = currentPreview("audit");
+  const proposalPreview = currentPreview("proposal");
   const canSend =
     status === "ready" &&
     Boolean(
       normalizedRecipient
     ) &&
     attachmentRequirementMet &&
+    (!attachClientReport || Boolean(auditPreview)) &&
+    (!requiresPdf || Boolean(proposalPreview)) &&
+    !previewing &&
     !hasUnsavedChanges &&
     !editorIsSaving &&
     !isSending;
+
+  async function previewPdf(kind: PdfKind) {
+    if (previewing || isSending) return;
+    const pdfTab = window.open("about:blank", "_blank");
+    if (!pdfTab) {
+      setError("Autorisez les nouveaux onglets pour consulter le PDF.");
+      return;
+    }
+    pdfTab.opener = null;
+    setPreviewing(kind);
+    setError(null);
+    try {
+      const response = await fetch(`/api/audit-prospections/${prospectionId}/preview-pdf?kind=${kind}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(55_000),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.message ?? "Impossible de consulter le PDF.");
+      }
+      const token = response.headers.get("X-Pdf-Preview");
+      if (!token || response.headers.get("Content-Type") !== "application/pdf") {
+        throw new Error("La prévisualisation du PDF est indisponible.");
+      }
+      const pdf = await response.blob();
+      if (pdfTab.closed) return;
+      const url = URL.createObjectURL(pdf);
+      pdfTab.location.replace(url);
+      const cleanup = window.setInterval(() => {
+        if (!pdfTab.closed) return;
+        URL.revokeObjectURL(url);
+        window.clearInterval(cleanup);
+      }, 2_000);
+      setPreviews((previous) => ({ ...previous, [kind]: { source: sources[kind], token } }));
+    } catch (previewError) {
+      pdfTab.close();
+      setPreviews((previous) => previous[kind]
+        ? { ...previous, [kind]: { ...previous[kind], token: "" } }
+        : previous);
+      setError(previewError instanceof Error ? previewError.message : "Impossible de consulter le PDF.");
+    } finally {
+      setPreviewing(null);
+    }
+  }
+
   async function sendEmail() {
     if (!canSend) {
       return;
@@ -653,6 +717,8 @@ export default function AuditProspectionSendButton({
                 confirmedRecipientEmail:
                   normalizedRecipient,
                 attachClientReport,
+                auditPreview,
+                proposalPreview,
               }),
           }
         );
@@ -662,6 +728,13 @@ export default function AuditProspectionSendButton({
         !response.ok ||
         !result.success
       ) {
+        const kind: unknown = result.previewKind;
+        if (result.sent !== true && (kind === "audit" || kind === "proposal")) {
+          setPreviews((previous) => previous[kind]
+            ? { ...previous, [kind]: { ...previous[kind], token: "" } }
+            : previous);
+          router.refresh();
+        }
         if (
           result.sent ===
           true
@@ -737,7 +810,7 @@ export default function AuditProspectionSendButton({
           ) : (
             <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
               <p className="text-xs font-bold uppercase tracking-[0.14em] text-emerald-600">
-                Envoi sans PDF
+                Optimisation du site
               </p>
               <p className="mt-1 text-sm leading-6 text-emerald-800">
                 La prospection porte uniquement sur l’optimisation du site existant. Aucune projection PDF n’est nécessaire.
@@ -767,6 +840,38 @@ export default function AuditProspectionSendButton({
               </span>
             </span>
           </label>
+          <div className="mt-3 flex flex-wrap gap-3">
+            {(["audit", "proposal"] as const).map((kind) => {
+              if (kind === "proposal" && (!requiresPdf || !hasAttachment)) {
+                return previews.proposal && requiresPdf ? (
+                  <p key={kind} role="status" className="text-xs text-amber-800">
+                    Aperçu de la proposition périmé. Régénérez le PDF puis consultez-le à nouveau.
+                  </p>
+                ) : null;
+              }
+              return (
+                <div key={kind}>
+                  <button
+                    type="button"
+                    disabled={Boolean(previewing) || isSending}
+                    onClick={() => previewPdf(kind)}
+                    className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                  >
+                    {previewing === kind ? "Ouverture du PDF…" : kind === "audit"
+                      ? "Consulter le PDF d’audit" : "Consulter le PDF de la proposition"}
+                  </button>
+                  {previews[kind] && !currentPreview(kind) ? (
+                    <p role="status" className="mt-1 text-xs text-amber-800">Aperçu périmé. Consultez le PDF à nouveau.</p>
+                  ) : currentPreview(kind) ? (
+                    <p className="mt-1 text-xs text-emerald-700">Version actuelle consultée.</p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          {((attachClientReport && !auditPreview) || (requiresPdf && !proposalPreview)) ? (
+            <p className="mt-2 text-xs text-slate-600">Consultez les PDF à joindre pour activer l’envoi.</p>
+          ) : null}
           {hasUnsavedChanges ? (
             <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
               <p className="text-sm font-bold text-amber-800">

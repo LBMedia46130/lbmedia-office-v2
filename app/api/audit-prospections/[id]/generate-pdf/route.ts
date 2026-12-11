@@ -29,14 +29,13 @@ import {
 import {
   updateAuditProspection,
 } from "@/lib/audit-prospections";
+import { PRIVATE_PROSPECTION_PDF_BUCKET, privateProposalReference, proposalPdfSource } from "@/lib/audit-prospection-pdfs";
 
 export const dynamic =
   "force-dynamic";
 
 export const maxDuration = 60;
 
-const BUCKET =
-  "audit-prospection-assets";
 
 type ProposalType =
   | "optimization"
@@ -283,10 +282,7 @@ export async function POST(
     if (
       auditResult.error
     ) {
-      console.warn(
-        "Impossible de charger le détail de l’audit pour le PDF :",
-        auditResult.error.message
-      );
+      throw new Error("Impossible de charger le détail de l’audit pour le PDF.");
     }
 
     const audit =
@@ -865,13 +861,14 @@ export async function POST(
      * intégré au nom du fichier.
      */
     const storagePath =
-      `${company.id}/${id}/proposition-${proposalType}-lbmedia.pdf`;
+      `${company.id}/${id}/proposition-${proposalType}-${crypto.randomUUID()}-lbmedia.pdf`;
+    const source = proposalPdfSource({ ...prospection, proposal_type: proposalType }, company, audit);
 
     const {
       error: uploadError,
     } = await supabaseAdmin
       .storage
-      .from(BUCKET)
+      .from(PRIVATE_PROSPECTION_PDF_BUCKET)
       .upload(
         storagePath,
         pdfBytes,
@@ -879,7 +876,7 @@ export async function POST(
           contentType:
             "application/pdf",
           upsert:
-            true,
+            false,
           cacheControl:
             "3600",
         }
@@ -891,17 +888,7 @@ export async function POST(
       );
     }
 
-    const {
-      data: publicUrlData,
-    } = supabaseAdmin
-      .storage
-      .from(BUCKET)
-      .getPublicUrl(
-        storagePath
-      );
-
-    const attachmentUrl =
-      `${publicUrlData.publicUrl}?v=${Date.now()}`;
+    const attachmentUrl = privateProposalReference(storagePath, source);
 
     const updated =
       await updateAuditProspection(
