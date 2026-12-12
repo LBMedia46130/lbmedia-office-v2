@@ -20,6 +20,7 @@ import type {
 type PublicationEditorProps = {
   publication: Publication;
   label: string;
+  onPublicationSaved?: (publication: Publication) => void;
 };
 
 function toLocalDateTimeValue(
@@ -73,6 +74,7 @@ function toIsoDateTime(
 export default function PublicationEditor({
   publication,
   label,
+  onPublicationSaved,
 }: PublicationEditorProps) {
   const router = useRouter();
   const [revision, setRevision] = useState(publication.linkedin_revision);
@@ -80,6 +82,7 @@ export default function PublicationEditor({
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const publishLock = useRef(false);
   const publishRequest = useRef<{ revision: number; requestId: string } | null>(null);
+  const lastSynced = useRef<Publication | null>(null);
 
   const [brief, setBrief] = useState(
     publication.brief ?? ""
@@ -283,9 +286,14 @@ export default function PublicationEditor({
   channel === "facebook" ||
   channel === "google_business";
   const [visualInstructions, setVisualInstructions] = useState("");
+  const isArticleSocial = Boolean(publication.news_id) && (channel === "facebook" || channel === "linkedin");
+  const [articleLinkMode, setArticleLinkMode] = useState<"keep" | "article" | "none">(
+    publication.link_url || publication.content?.trim() ? "keep" : "article",
+  );
+  const [isLoadingArticleLink, setIsLoadingArticleLink] = useState(false);
 
   useEffect(() => {
-    syncFields(publication);
+    syncFields(publication, false);
   }, [publication]);
 
   function buildUpdatePayload(
@@ -763,6 +771,10 @@ export default function PublicationEditor({
           `/api/publications/${publication.id}/generate`,
           {
             method: "POST",
+            ...(isArticleSocial ? {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ articleLink: articleLinkMode }),
+            } : {}),
           }
         );
 
@@ -784,8 +796,9 @@ export default function PublicationEditor({
       );
 
       setMessage(
-        "Nouvelle proposition générée et enregistrée."
+        result.warning ?? "Nouvelle proposition générée et enregistrée."
       );
+      setArticleLinkMode("keep");
     } catch (
       generationError
     ) {
@@ -796,6 +809,27 @@ export default function PublicationEditor({
       );
     } finally {
       setIsGenerating(false);
+    }
+  }
+
+  async function loadWordPressLink() {
+    setIsLoadingArticleLink(true);
+    setMessage(null);
+    setError(null);
+    try {
+      const response = await fetch(`/api/publications/${publication.id}/article-link`, { cache: "no-store" });
+      const result = await response.json();
+      if (!response.ok || !result.success || !result.link?.url) {
+        throw new Error(result.message ?? "WordPress ne fournit pas encore d’URL vérifiée pour cet article.");
+      }
+      setLinkUrl(result.link.url);
+      setMessage(result.link.kind === "planned"
+        ? "Lien prévu ajouté au formulaire. Enregistre-le et vérifie que l’article sera public avant la diffusion."
+        : "Lien WordPress ajouté au formulaire. Enregistre la déclinaison pour le conserver.");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Impossible de vérifier le lien WordPress.");
+    } finally {
+      setIsLoadingArticleLink(false);
     }
   }
 
@@ -1437,8 +1471,12 @@ export default function PublicationEditor({
   }
 
   function syncFields(
-    updatedPublication: Publication
+    updatedPublication: Publication,
+    persisted = true,
   ) {
+    if (lastSynced.current === updatedPublication) return;
+    lastSynced.current = updatedPublication;
+    if (persisted) onPublicationSaved?.(updatedPublication);
     setRevision(updatedPublication.linkedin_revision);
     setHistoryRefresh(n => n + 1);
     setBrief(updatedPublication.brief ?? "");
@@ -1533,6 +1571,7 @@ export default function PublicationEditor({
     (linkedInHistory.mode === "transactional" && linkedInHistory.revision !== revision));
   const isBusy =
     isSaving ||
+    isLoadingArticleLink ||
     isGenerating ||
     isGeneratingVisual ||
     isGeneratingFollowUp ||
@@ -2280,6 +2319,25 @@ export default function PublicationEditor({
                   }
                 />
               </>
+            ) : null}
+            {isArticleSocial && canEdit ? (
+              <div className="flex flex-wrap items-end gap-3">
+                <button type="button" onClick={loadWordPressLink} disabled={isBusy}
+                  className="rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50">
+                  {isLoadingArticleLink ? "Vérification du lien…" : "Récupérer le lien WordPress"}
+                </button>
+                {status === "draft" ? (
+                  <label className="flex flex-col gap-1 text-sm font-semibold text-slate-800">
+                    Lien à la génération
+                    <select value={articleLinkMode} onChange={event => setArticleLinkMode(event.target.value as typeof articleLinkMode)}
+                      disabled={isBusy} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm">
+                      <option value="article">Utiliser le lien WordPress</option>
+                      <option value="keep">Conserver le lien enregistré</option>
+                      <option value="none">Générer sans lien</option>
+                    </select>
+                  </label>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </section>

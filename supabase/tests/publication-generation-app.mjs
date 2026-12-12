@@ -11,10 +11,11 @@ const generated = {
   link_url: null, hashtags: '#MaintenanceWeb',
 };
 
-function fixture(channel, { modelUnavailable, emptyResponse, linkedInBlocked } = {}) {
+function fixture(channel, { modelUnavailable, emptyResponse, linkedInBlocked, articleLink = null,
+  previousLink = null, generatedContent = generated.content } = {}) {
   const publication = {
     id: 'fixture-publication', channel, news_id: 'fixture-news', status: 'draft',
-    content: 'Texte précédent', image_url: null, linkedin_revision: 3,
+    content: 'Texte précédent', image_url: null, linkedin_revision: 3, link_url: previousLink,
     news: { title: 'Maintenance des sites internet', content: 'Tester les formulaires après une mise à jour.',
       source_url: 'https://example.invalid/article', image_url: imageUrl },
   };
@@ -29,7 +30,8 @@ function fixture(channel, { modelUnavailable, emptyResponse, linkedInBlocked } =
     responses = { create: async request => {
       calls.push({ type: 'generation', request });
       if (modelUnavailable) throw new NotFoundError('Provider diagnostic');
-      return { output_text: emptyResponse ? '' : JSON.stringify(generated) };
+      return { output_text: emptyResponse ? '' : JSON.stringify({ ...generated, content: generatedContent,
+        link_url: 'https://adresse-inventee.invalid/article' }) };
     } };
   }
   class LinkedInWorkflowError extends Error {}
@@ -41,6 +43,11 @@ function fixture(channel, { modelUnavailable, emptyResponse, linkedInBlocked } =
   }
   const handler = testLoader({
     openai: OpenAI,
+    '@/lib/wordpress-article-link': { getWordPressArticleLink: async id => {
+      assert.equal(id, publication.news_id);
+      calls.push({ type: 'articleLink' });
+      return articleLink;
+    } },
     '@/lib/lbmedia-context': { getLbmediaContext: () => 'Contexte éditorial LBMedia' },
     '@/lib/linkedin-workflow': {
       LinkedInWorkflowError,
@@ -67,8 +74,9 @@ function fixture(channel, { modelUnavailable, emptyResponse, linkedInBlocked } =
     } } },
   }, { process: { env: { OPENAI_API_KEY: 'mock' } } })(route).POST;
 
-  function generate() {
-    return handler(new Request('https://office.example.invalid/', { method: 'POST' }), {
+  function generate(options) {
+    return handler(new Request('https://office.example.invalid/', { method: 'POST',
+      ...(options ? { body: JSON.stringify(options) } : {}) }), {
       params: Promise.resolve({ id: publication.id }),
     });
   }
@@ -120,4 +128,43 @@ test('le verrou LinkedIn empêche la génération avant tout appel au fournisseu
   assert.equal((await f.generate()).status, 409);
   assert.deepEqual(f.calls, []);
   assert.equal(f.publication.content, 'Texte précédent');
+});
+
+for (const channel of ['facebook', 'linkedin']) {
+  test(`le lien vérifié de WordPress est repris sur ${channel} et la proposition de l’IA est ignorée`, async () => {
+    const url = 'https://wordpress.example.invalid/actualites/maintenance/';
+    const f = fixture(channel, { articleLink: { url, kind: 'public' } });
+    const response = await f.generate({ articleLink: 'article' });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).publication.link_url, url);
+    assert.match(f.calls[1].request.instructions, /N’insère aucune URL/);
+    assert.equal(f.calls[0].type, 'articleLink');
+  });
+}
+
+test('sans URL WordPress, le post est autonome et le lien source de l’article reste absent', async () => {
+  const f = fixture('facebook');
+  const response = await f.generate({ articleLink: 'article' });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.publication.link_url, null);
+  assert.match(body.warning, /sans lien/);
+  assert.match(f.calls[1].request.instructions, /sans inviter à suivre un lien/);
+});
+
+test('une omission volontaire survit à la génération et aux générations suivantes', async () => {
+  const f = fixture('linkedin', { previousLink: 'https://example.invalid/ancien' });
+  assert.equal((await f.generate({ articleLink: 'none' })).status, 200);
+  assert.equal(f.publication.link_url, null);
+  assert.equal((await f.generate()).status, 200);
+  assert.equal(f.publication.link_url, null);
+  assert.ok(f.calls.every(call => call.type !== 'articleLink'));
+});
+
+test('une URL prévue est signalée et un lien inventé dans le texte ne remplace pas le brouillon', async () => {
+  const f = fixture('facebook', { articleLink: { url: 'https://example.invalid/prevu/', kind: 'planned' } });
+  assert.match((await (await f.generate({ articleLink: 'article' })).json()).warning, /doit être public/);
+  const bad = fixture('facebook', { generatedContent: 'Lisez https://exemple-fictif.invalid/article' });
+  assert.equal((await bad.generate()).status, 502);
+  assert.equal(bad.publication.content, 'Texte précédent');
 });

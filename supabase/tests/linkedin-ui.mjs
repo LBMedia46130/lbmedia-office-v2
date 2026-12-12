@@ -18,10 +18,30 @@ const initial=()=>({id:randomUUID(),channel:'linkedin',news_id:null,group_id:ran
   scheduled_at:null,published_at:'2026-11-01T10:00:00Z',published_url:'https://www.linkedin.com/feed/update/urn:li:share:100/',
   brevo_campaign_id:null,brevo_send_approved_at:null,created_at:'2026-11-01T10:00:00Z',updated_at:'2026-11-01T10:00:00Z'});
 let attempts=[],events=[];
+let tabRows = null;
 const reply=value=>new Response(JSON.stringify(value),{status:200,headers:{'content-type':'application/json'}});
 const fetch=async(url,options={})=>{
   requests++;
   assert.ok(String(url).startsWith('/api/publications/'),'No external service allowed');
+  if (tabRows) {
+    const [, id, action] = String(url).match(/^\/api\/publications\/([^/]+)(?:\/([^/]+))?$/);
+    const row = tabRows.find(publication => publication.id === id);
+    assert.ok(row);
+    if (action === 'linkedin-history') return reply({ success: true, mode: 'transactional', revision: row.linkedin_revision,
+      blocked: false, visualLocked: false, attempts: [], events: [] });
+    if (action === 'generate') {
+      assert.equal(options.method, 'POST');
+      row.content = `Texte généré ${row.channel}`;
+    } else {
+      assert.equal(options.method, 'PATCH');
+      const body = JSON.parse(options.body);
+      if (row.channel === 'linkedin') assert.equal(body.linkedin_revision, row.linkedin_revision);
+      row.content = body.content;
+    }
+    if (row.channel === 'linkedin') row.linkedin_revision++;
+    row.updated_at = new Date(Date.parse(row.updated_at) + 60_000).toISOString();
+    return reply({ success: true, publication: row });
+  }
   if(String(url).endsWith('/linkedin-history')) {
     if(unavailable)return new Response(JSON.stringify({success:false,message:'Suivi fictif indisponible'}),{status:503});
     return reply({success:true,mode,revision:state.linkedin_revision,blocked:mode==='paused'||attempts.some(a=>['reserved','sending','uncertain'].includes(a.state)),
@@ -48,7 +68,9 @@ const fetch=async(url,options={})=>{
   }
   throw Error('Unexpected mocked route '+url);
 };
-const load=testLoader({react:React,'react/jsx-runtime':require('react/jsx-runtime'),'next/navigation':{useRouter:()=>({refresh(){}})}},
+const load=testLoader({react:React,'react/jsx-runtime':require('react/jsx-runtime'),'next/navigation':{
+  useRouter:()=>({refresh(){}}), useSearchParams:()=>new URLSearchParams(),
+}},
   {window,document,navigator,crypto:globalThis.crypto,fetch});
 const Editor=load('components/news/PublicationEditor.tsx').default;
 const show=()=>render(React.createElement(Editor,{publication:structuredClone(state),label:'LinkedIn'}));
@@ -109,6 +131,46 @@ try {
     state={...initial(),channel:'facebook',status:'ready'};requests=0;show();
     await waitFor(()=>assert.equal(screen.getByRole('button',{name:'Publier maintenant',exact:true}).disabled,false));
     assert.equal(screen.queryByRole('region',{name:'Suivi LinkedIn'}),null);assert.equal(requests,0);
+  });
+  await check('declinations retain independent generated and saved texts when switching, even with stale page props', async () => {
+    const Tabs = load('components/news/DeclinationTabs.tsx').default;
+    tabRows = [
+      { ...initial(), news_id: 'article', group_id: null, channel: 'linkedin', status: 'draft', content: '' },
+      { ...initial(), news_id: 'article', group_id: null, channel: 'facebook', status: 'draft', content: '' },
+    ];
+    const stale = structuredClone(tabRows);
+    const tabs = rows => React.createElement(Tabs, { publications: rows });
+    const select = channel => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${channel}.*Réseau`) }));
+    const generate = async channel => {
+      select(channel);
+      const generation = screen.getByRole('button', { name: 'Générer avec l’IA', exact: true });
+      await waitFor(() => assert.equal(generation.disabled, false));
+      fireEvent.click(generation);
+      await screen.findByDisplayValue(`Texte généré ${channel.toLowerCase()}`);
+    };
+    const view = render(tabs(stale));
+    await generate('LinkedIn');
+    await generate('Facebook');
+    select('LinkedIn');
+    const field = await screen.findByDisplayValue('Texte généré linkedin');
+    await waitFor(() => assert.equal(field.disabled, false));
+    fireEvent.change(field, { target: { value: 'Texte LinkedIn enregistré' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer', exact: true }));
+    await screen.findByText('Modifications enregistrées.');
+    view.rerender(tabs(structuredClone(stale)));
+    select('Facebook');
+    assert.ok(screen.getByDisplayValue('Texte généré facebook'));
+    select('LinkedIn');
+    assert.ok(screen.getByDisplayValue('Texte LinkedIn enregistré'));
+
+    view.unmount();
+    render(tabs(structuredClone(tabRows)));
+    select('LinkedIn');
+    assert.ok(screen.getByDisplayValue('Texte LinkedIn enregistré'));
+    select('Facebook');
+    assert.ok(screen.getByDisplayValue('Texte généré facebook'));
+    assert.ok(tabRows.every(row => row.image_url === 'https://example.invalid/shared.png' && row.status === 'draft'));
+    tabRows = null;
   });
   console.log('RESULT',checks,'UI groups passed; all requests simulated');
 } catch(error) { console.error('FAIL',error.message.split('\n\n')[0]);process.exitCode=1; } finally {cleanup();dom.window.close();}

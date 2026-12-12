@@ -8,6 +8,7 @@ import type {
   PublicationChannel,
 } from "@/lib/news";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { getWordPressArticleLink } from "@/lib/wordpress-article-link";
 
 type RouteContext = {
   params: Promise<{
@@ -505,7 +506,7 @@ function getChannelVisualLabel(
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: RouteContext
 ) {
   const { id } = await context.params;
@@ -634,6 +635,10 @@ export async function POST(
     );
   }
 
+  const socialArticle = !isStandalone && (channel === "facebook" || channel === "linkedin");
+  const options = socialArticle && request.body ? await request.json().catch(() => null) : null;
+  const fetchArticleLink = socialArticle && (options?.articleLink === "article" ||
+    (!options?.articleLink && !getText(publication.link_url) && !publication.content?.trim()));
   const lbmediaContext =
     getLbmediaContext();
 
@@ -649,7 +654,7 @@ Article de référence :
 ${newsRelation.content || "Aucun contenu détaillé."}
 
 Lien associé :
-${newsRelation.source_url || "Aucun lien"}
+${socialArticle ? "Géré par Office dans un champ séparé." : newsRelation.source_url || "Aucun lien"}
 `
       : `
 Cette publication est indépendante.
@@ -681,6 +686,8 @@ IMPORTANT :
 `;
 
   try {
+    const articleLink = fetchArticleLink ? await getWordPressArticleLink(publication.news_id) : null;
+    const hasSocialLink = Boolean(articleLink || (options?.articleLink !== "none" && publication.link_url));
     const response =
       await openai.responses.create({
         model: openAIModels.editorial,
@@ -749,6 +756,8 @@ Lorsque le contenu source contient une actualité existante :
 INSTRUCTIONS SPÉCIFIQUES AU CANAL
 
 ${channelInstructions[channel]}
+
+${socialArticle ? `Office gère le lien séparément. N’insère aucune URL, adresse web ou lien Markdown dans le texte et retourne null dans link_url. ${hasSocialLink ? "Une invitation à lire l’article peut figurer dans le texte." : "Rédige un post autonome, sans inviter à suivre un lien ou à lire un article ailleurs."}` : ""}
 
 Retourne exclusivement un objet JSON valide.
 N'utilise aucun bloc Markdown.
@@ -862,6 +871,13 @@ N'utilise aucun bloc Markdown.
       );
     }
 
+    if (socialArticle && /https?:|www\.|\]\(|\b[A-Z0-9-]+\.(?:fr|com|net|org|io|eu|info|dev|app)\b/i.test(generated.content)) {
+      return NextResponse.json({
+        success: false,
+        message: "Pénélope a inclus un lien dans le texte. La déclinaison existante a été conservée.",
+      }, { status: 502 });
+    }
+
     const updateData: Record<
       string,
       string | null
@@ -918,7 +934,10 @@ N'utilise aucun bloc Markdown.
         );
     }
 
-    if (newsRelation?.source_url) {
+    if (socialArticle) {
+      if (articleLink) updateData.link_url = articleLink.url;
+      else if (options?.articleLink === "none") updateData.link_url = null;
+    } else if (newsRelation?.source_url) {
       updateData.link_url =
         newsRelation.source_url;
     }
@@ -985,6 +1004,10 @@ N'utilise aucun bloc Markdown.
 
     return NextResponse.json({
       success: true,
+      warning: fetchArticleLink && !articleLink
+        ? (publication.link_url ? "WordPress ne fournit pas encore d’URL vérifiée. Le lien existant a été conservé."
+          : "Texte enregistré sans lien. WordPress ne fournit pas encore d’URL vérifiée pour cet article.")
+        : articleLink?.kind === "planned" ? "Lien prévu ajouté. L’article doit être public avant la diffusion." : undefined,
       publication:
         updatedPublication,
     });

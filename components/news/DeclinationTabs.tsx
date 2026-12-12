@@ -77,6 +77,15 @@ function isDeclinationChannel(
   );
 }
 
+function latestPublication(first: Publication, second?: Publication) {
+  if (!second) return first;
+  if (first.channel === "linkedin" && first.linkedin_revision !== undefined &&
+      second.linkedin_revision !== undefined && first.linkedin_revision !== second.linkedin_revision) {
+    return first.linkedin_revision > second.linkedin_revision ? first : second;
+  }
+  return Date.parse(first.updated_at ?? "") >= Date.parse(second.updated_at ?? "") ? first : second;
+}
+
 export default function DeclinationTabs({
   publications,
 }: DeclinationTabsProps) {
@@ -105,6 +114,16 @@ export default function DeclinationTabs({
     useRef<HTMLDivElement | null>(
       null
     );
+  const [savedById, setSavedById] = useState<Partial<Record<string, Publication>>>({});
+
+  function rememberPublication(saved: Publication) {
+    setSavedById(current => ({ ...current, [saved.id]: latestPublication(saved, current[saved.id]) }));
+  }
+
+  const currentPublications = publications.map(row => {
+    const saved = savedById[row.id];
+    return saved ? latestPublication(saved, row) : row;
+  });
 
   useEffect(() => {
     if (
@@ -135,7 +154,7 @@ export default function DeclinationTabs({
   }, [requestedChannel]);
 
   const activePublication =
-    publications.find(
+    currentPublications.find(
       (publication) =>
         publication.channel ===
         activeChannel
@@ -158,7 +177,7 @@ export default function DeclinationTabs({
           {channels.map(
             (channel) => {
               const publication =
-                publications.find(
+                currentPublications.find(
                   (item) =>
                     item.channel ===
                     channel.key
@@ -228,6 +247,7 @@ export default function DeclinationTabs({
             publication={
               activePublication
             }
+            onPublicationSaved={rememberPublication}
             label={
               activeChannelConfig.label
             }

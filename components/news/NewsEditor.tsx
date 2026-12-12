@@ -577,7 +577,7 @@ export default function NewsEditor({
       );
     }
 
-    return result.publication;
+    return typeof result.warning === "string" ? result.warning : null;
   }
 
   async function prepareCommunication() {
@@ -611,9 +611,11 @@ export default function NewsEditor({
       "Pénélope prépare les déclinaisons de l’actualité pour chaque support..."
     );
     setError(null);
+    let hasGeneratedPublication = false;
 
     try {
       await saveEverything();
+      const linkWarnings: string[] = [];
 
       for (const channel of generationOrder) {
         const target =
@@ -637,16 +639,18 @@ export default function NewsEditor({
           )}...`
         );
 
-        await generatePublication(
+        const warning = await generatePublication(
           target.id
         );
+        hasGeneratedPublication = true;
+        if (warning) linkWarnings.push(`${getChannelLabel(channel)} — ${warning}`);
       }
 
       setMessage(
-        "Les déclinaisons Brevo, Google Business, LinkedIn et Facebook sont prêtes."
+        linkWarnings.length ? linkWarnings.join(" ") :
+          "Les déclinaisons Brevo, Google Business, LinkedIn et Facebook sont prêtes."
       );
 
-      router.refresh();
     } catch (preparationError) {
       setMessage(null);
 
@@ -656,6 +660,7 @@ export default function NewsEditor({
           : "Impossible de préparer les déclinaisons."
       );
     } finally {
+      if (hasGeneratedPublication) router.refresh();
       setIsPreparingCommunication(
         false
       );
