@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { publishFacebook } from "@/lib/facebook-publishing";
 import { POST as publishLinkedInPost } from "@/app/api/publications/[id]/publish-linkedin/route";
 import { createHash } from "node:crypto";
 import { linkedInMode } from "@/lib/linkedin-workflow";
@@ -246,114 +247,6 @@ async function publishWordPress(
     success: true,
     message:
       "Actualité publiée sur WordPress.",
-  };
-}
-async function publishFacebook(
-  publication: ScheduledPublication
-): Promise<PublicationResult> {
-  if (!publication.content?.trim()) {
-    throw new Error(
-      "Le contenu Facebook est vide."
-    );
-  }
-  const pageId =
-    process.env.META_PAGE_ID;
-  const accessToken =
-    process.env.META_PAGE_ACCESS_TOKEN;
-  if (!pageId || !accessToken) {
-    throw new Error(
-      "Configuration Meta incomplète."
-    );
-  }
-  const messageParts = [
-    publication.content.trim(),
-  ];
-  if (publication.link_url?.trim()) {
-    messageParts.push(
-      publication.link_url.trim()
-    );
-  }
-  const body =
-    new URLSearchParams();
-  body.set(
-    "message",
-    messageParts.join("\n\n")
-  );
-  body.set(
-    "access_token",
-    accessToken
-  );
-  const response = await fetch(
-    `https://graph.facebook.com/v26.0/${pageId}/feed`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type":
-          "application/x-www-form-urlencoded",
-      },
-      body: body.toString(),
-      cache: "no-store",
-    }
-  );
-  const rawResponse =
-    await response.text();
-  let metaData: unknown = null;
-  try {
-    metaData = rawResponse
-      ? JSON.parse(rawResponse)
-      : null;
-  } catch {
-    metaData = rawResponse;
-  }
-  if (!response.ok) {
-    throw new Error(
-      `Meta a refusé la publication Facebook (${response.status}) : ${formatExternalError(
-        metaData
-      )}`
-    );
-  }
-  const data =
-    metaData as {
-      id?: string;
-    } | null;
-  const facebookPostId =
-    typeof data?.id === "string"
-      ? data.id
-      : null;
-  const publishedUrl =
-    facebookPostId
-      ? `https://www.facebook.com/${facebookPostId.replace(
-          "_",
-          "/posts/"
-        )}`
-      : null;
-  const publishedAt =
-    new Date().toISOString();
-  const {
-    error: updateError,
-  } = await supabaseAdmin
-    .from("publications")
-    .update({
-      status: "published",
-      published_at:
-        publishedAt,
-      published_url:
-        publishedUrl,
-      updated_at:
-        publishedAt,
-    })
-    .eq("id", publication.id);
-  if (updateError) {
-    throw new Error(
-      `Facebook publié, mais statut LBMedia Office non enregistré : ${updateError.message}`
-    );
-  }
-  return {
-    id: publication.id,
-    channel: "facebook",
-    success: true,
-    message:
-      "Publication Facebook effectuée.",
   };
 }
 async function sendBrevo(
@@ -717,11 +610,12 @@ async function handleScheduler(
         publication.channel ===
         "facebook"
       ) {
-        results.push(
-          await publishFacebook(
-            publication
-          )
-        );
+        const result = await publishFacebook(publication.id, { scheduledAt: publication.scheduled_at, dueAt: now });
+        if (!result.success && !result.blocked) {
+          console.error("Publication Facebook programmée non confirmée", { id: publication.id, message: result.message });
+        }
+        results.push({ id: publication.id, channel: "facebook", success: result.success,
+          blocked: result.blocked, message: result.message });
         continue;
       }
       if (
@@ -751,7 +645,7 @@ async function handleScheduler(
         Error
           ? publicationError.message
           : "Erreur inconnue";
-      if (publication.channel !== "linkedin" || linkedInMode() === "legacy") {
+      if (publication.channel !== "facebook" && (publication.channel !== "linkedin" || linkedInMode() === "legacy")) {
         await markFailed(publication.id, message);
       }
       results.push({

@@ -12,6 +12,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 type UpdatePublicationWithBrief = UpdatePublicationInput & {
   brief?: string | null;
   linkedin_revision?: number;
+  prepare_facebook_publish?: boolean;
 };
 
 type RouteContext = {
@@ -116,6 +117,16 @@ export async function PATCH(
   }
 
   if (currentPublication.channel === "linkedin" && linkedInMode() === "paused") return NextResponse.json({ success: false, message: "Le parcours LinkedIn est suspendu." }, { status: 503 });
+
+  const preparingFacebook = currentPublication.channel === "facebook" && body.prepare_facebook_publish === true;
+  const preparationConflict = () => NextResponse.json(
+    { success: false, message: "La publication Facebook a changé. Rechargez la fiche avant de poursuivre." },
+    { status: 409 }
+  );
+  if (preparingFacebook && (body.status !== currentPublication.status ||
+      (body.status !== "ready" && body.status !== "scheduled"))) {
+    return preparationConflict();
+  }
 
   const nextStatus =
     body.status ??
@@ -368,13 +379,17 @@ export async function PATCH(
     } catch (error) { return NextResponse.json({ success: false, message: linkedInMessage(error) }, { status: 409 }); }
   }
 
-  const {
-    data,
-    error,
-  } = await supabaseAdmin
+  let update = supabaseAdmin
     .from("publications")
     .update(updateData)
-    .eq("id", id)
+    .eq("id", id);
+  if (preparingFacebook) {
+    update = update.eq("status", currentPublication.status);
+    update = currentPublication.updated_at
+      ? update.eq("updated_at", currentPublication.updated_at)
+      : update.is("updated_at", null);
+  }
+  const { data, error } = await update
     .select("*")
     .maybeSingle();
 
@@ -394,6 +409,7 @@ export async function PATCH(
   }
 
   if (!data) {
+    if (preparingFacebook) return preparationConflict();
     return NextResponse.json(
       {
         success: false,

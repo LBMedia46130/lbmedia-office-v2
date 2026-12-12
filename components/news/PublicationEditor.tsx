@@ -332,7 +332,8 @@ export default function PublicationEditor({
     nextStatus: PublicationStatus,
     nextScheduledAt:
       | string
-      | null = scheduledAt
+      | null = scheduledAt,
+    prepareFacebookPublish = false
   ) {
     const response =
       await fetch(
@@ -343,12 +344,10 @@ export default function PublicationEditor({
             "Content-Type":
               "application/json",
           },
-          body: JSON.stringify(
-            buildUpdatePayload(
-              nextStatus,
-              nextScheduledAt
-            )
-          ),
+          body: JSON.stringify({
+            ...buildUpdatePayload(nextStatus, nextScheduledAt),
+            ...(prepareFacebookPublish ? { prepare_facebook_publish: true } : {}),
+          }),
         }
       );
 
@@ -446,6 +445,9 @@ export default function PublicationEditor({
   }
 
   async function retryFailedPublication() {
+    if (channel === "facebook" && !window.confirm(
+      "As-tu vérifié sur Facebook que la tentative est terminée et que le contenu n’a pas été publié ?"
+    )) return;
     if (!content.trim()) {
       setMessage(null);
       setError(
@@ -1042,13 +1044,6 @@ export default function PublicationEditor({
     );
   }
 
-  async function saveFacebookBeforePublish() {
-    await updatePublication(
-      status,
-      scheduledAt
-    );
-  }
-
   async function createBrevoDraft() {
     if (
       status !== "ready" &&
@@ -1360,6 +1355,7 @@ export default function PublicationEditor({
   }
 
   async function publishFacebook() {
+    if (publishLock.current) return;
     if (
       status !== "ready" &&
       status !== "scheduled"
@@ -1381,6 +1377,7 @@ export default function PublicationEditor({
       return;
     }
 
+    publishLock.current = true;
     setIsPublishingFacebook(
       true
     );
@@ -1389,7 +1386,7 @@ export default function PublicationEditor({
     setError(null);
 
     try {
-      await saveFacebookBeforePublish();
+      await updatePublication(status, scheduledAt, true);
 
       const response =
         await fetch(
@@ -1401,6 +1398,7 @@ export default function PublicationEditor({
 
       const result =
         await response.json();
+      if (result.publication) syncFields(result.publication);
 
       if (
         !response.ok ||
@@ -1412,19 +1410,7 @@ export default function PublicationEditor({
         );
       }
 
-      if (
-        result.publication
-      ) {
-        syncFields(
-          result.publication
-        );
-      }
-
-      setMessage(
-        imageUrl
-          ? "Publication Facebook avec visuel effectuée."
-          : "Publication Facebook effectuée."
-      );
+      setMessage(result.message ?? "Publication Facebook effectuée.");
     } catch (
       facebookError
     ) {
@@ -1434,6 +1420,7 @@ export default function PublicationEditor({
           : "Une erreur est survenue."
       );
     } finally {
+      publishLock.current = false;
       setIsPublishingFacebook(
         false
       );
@@ -1664,7 +1651,9 @@ export default function PublicationEditor({
             </p>
 
             <p className="mt-1 text-sm leading-6 text-red-700">
-              Le contenu n’a pas été publié. Tu peux le remettre en attente puis le replanifier.
+              {channel === "facebook"
+                ? "Vérifie sur Facebook que la tentative est terminée et que le contenu n’a pas été publié avant toute nouvelle planification."
+                : "Le contenu n’a pas été publié. Tu peux le remettre en attente puis le replanifier."}
             </p>
 
             <button
