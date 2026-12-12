@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import VisualOptions from "@/components/news/VisualOptions";
 import {
   FormEvent,
   useState,
@@ -123,6 +124,8 @@ export default function NewsEditor({
 
   const [imageUrl, setImageUrl] =
     useState(news.image_url ?? "");
+  const [savedImageUrl, setSavedImageUrl] = useState(news.image_url?.trim() ?? "");
+  const [visualInstructions, setVisualInstructions] = useState("");
 
   const [sourceUrl, setSourceUrl] =
     useState(news.source_url ?? "");
@@ -221,7 +224,7 @@ export default function NewsEditor({
     }
   }
 
-  async function saveNews() {
+  async function saveNews(includeImage = true) {
     const cleanTitle =
       title.trim();
 
@@ -245,8 +248,9 @@ export default function NewsEditor({
           title: cleanTitle,
           content: content.trim(),
           status,
-          image_url:
-            imageUrl.trim() || null,
+          ...(includeImage && imageUrl.trim() !== savedImageUrl
+            ? { image_url: imageUrl.trim() || null }
+            : {}),
           source_url:
             sourceUrl.trim() || null,
         }),
@@ -266,6 +270,7 @@ export default function NewsEditor({
       );
     }
 
+    if (includeImage && imageUrl.trim() !== savedImageUrl) setSavedImageUrl(imageUrl.trim());
     return result.news;
   }
 
@@ -324,9 +329,9 @@ export default function NewsEditor({
     return result.publication;
   }
 
-  async function saveEverything() {
+  async function saveEverything(includeImage = true) {
     await syncWebsitePublication();
-    await saveNews();
+    await saveNews(includeImage);
   }
 
   async function handleSubmit(
@@ -657,8 +662,13 @@ export default function NewsEditor({
     }
   }
 
-  async function generateVisual() {
-    if (!title.trim()) {
+  async function prepareVisual(file?: File) {
+    if (isBusy) return;
+    if (file && file.size > 4 * 1024 * 1024) {
+      setError("Choisis un fichier image de 4 Mo maximum.");
+      return;
+    }
+    if (!file && !title.trim()) {
       setMessage(null);
       setError(
         "Le titre est obligatoire avant de générer le visuel."
@@ -667,7 +677,7 @@ export default function NewsEditor({
       return;
     }
 
-    if (!content.trim()) {
+    if (!file && !content.trim()) {
       setMessage(null);
       setError(
         "Rédige d’abord l’article avant de générer son visuel."
@@ -679,7 +689,7 @@ export default function NewsEditor({
     const confirmed =
       !imageUrl.trim() ||
       window.confirm(
-        "Un visuel existe déjà pour cette actualité. Le nouveau visuel remplacera son URL dans LBMedia Office. Continuer ?"
+        "Remplacer le visuel actuel de l’actualité et de ses supports en préparation ?"
       );
 
     if (!confirmed) {
@@ -688,17 +698,23 @@ export default function NewsEditor({
 
     setIsGeneratingVisual(true);
     setMessage(
-      "Pénélope génère le visuel éditorial de l’article..."
+      file ? "Import du visuel…" : "Pénélope génère le visuel éditorial de l’article…"
     );
     setError(null);
 
     try {
-      await saveEverything();
+      if (!file) await saveEverything(false);
+      const upload = new FormData();
+      if (file) upload.set("file", file);
 
       const response = await fetch(
         `/api/news/${news.id}/generate-visual`,
         {
           method: "POST",
+          ...(file ? { body: upload } : {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ instructions: visualInstructions }),
+          }),
         }
       );
 
@@ -729,10 +745,12 @@ export default function NewsEditor({
       setImageUrl(
         generatedImageUrl
       );
+      setSavedImageUrl(generatedImageUrl);
 
       setMessage(
-        "Visuel généré et enregistré. Vérifie-le avant utilisation."
+        result.message ?? "Visuel enregistré et synchronisé."
       );
+      router.refresh();
     } catch (visualError) {
       setMessage(null);
 
@@ -896,9 +914,7 @@ export default function NewsEditor({
               content:
                 content.trim(),
               status: "ready",
-              image_url:
-                imageUrl.trim() ||
-                null,
+              ...(imageUrl.trim() !== savedImageUrl ? { image_url: imageUrl.trim() || null } : {}),
               source_url:
                 sourceUrl.trim() ||
                 null,
@@ -1546,13 +1562,13 @@ export default function NewsEditor({
             <button
               type="button"
               onClick={
-                generateVisual
+                () => prepareVisual()
               }
               disabled={isBusy}
               className="rounded-xl bg-sky-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isGeneratingVisual
-                ? "Génération du visuel..."
+                ? "Préparation du visuel…"
                 : imageUrl.trim()
                   ? "Regénérer le visuel"
                   : "Générer le visuel"}
@@ -1561,6 +1577,8 @@ export default function NewsEditor({
         />
 
         <div className="p-6">
+          <VisualOptions instructions={visualInstructions} onInstructions={setVisualInstructions}
+            onFile={file => void prepareVisual(file)} disabled={isBusy} />
           {imageUrl.trim() ? (
             <div className="overflow-hidden rounded-2xl border border-sky-100 bg-slate-50 shadow-sm">
               <img

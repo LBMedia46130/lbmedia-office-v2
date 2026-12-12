@@ -1,3 +1,5 @@
+import { POST as generateNewsVisual } from "@/app/api/news/[id]/generate-visual/route";
+import { readVisualRequest, storePublicationVisual, VisualInputError, visualSubjectDirection } from "@/lib/publication-visuals";
 import { linkedInVisualContext, linkedInRpc, editLinkedIn, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
 import type { Publication } from "@/lib/news";
 import OpenAI from "openai";
@@ -29,14 +31,6 @@ type RouteContext = {
   }>;
 
 };
-
-const openai = new OpenAI({
-
-  apiKey:
-
-    process.env.OPENAI_API_KEY,
-
-});
 
 const visualSceneDirections = [
 
@@ -110,39 +104,11 @@ function getRandomItem<T>(
 
 export async function POST(
 
-  _request: Request,
+  request: Request,
 
   context: RouteContext
 
 ) {
-
-  if (
-
-    !process.env.OPENAI_API_KEY
-
-  ) {
-
-    return NextResponse.json(
-
-      {
-
-        success: false,
-
-        message:
-
-          "La clé API OpenAI n'est pas configurée.",
-
-      },
-
-      {
-
-        status: 500,
-
-      }
-
-    );
-
-  }
 
   const { id } =
 
@@ -238,9 +204,17 @@ export async function POST(
 
     }
 
+    if (publication.news_id) {
+      if (publication.status === "published") {
+        return NextResponse.json({ success: false, message: "Ce support a déjà été diffusé." }, { status: 409 });
+      }
+      return generateNewsVisual(request, { params: Promise.resolve({ id: publication.news_id }) });
+    }
+    const input = await readVisualRequest(request);
+
     if (
 
-      !publication.content?.trim()
+      !input.image && !publication.content?.trim()
 
     ) {
 
@@ -315,6 +289,11 @@ export async function POST(
 
     await checkGroupCanUpdate();
 
+    let image = input.image;
+    if (!image) {
+      const apiKey = process.env.OPENAI_API_KEY;
+      if (!apiKey) return NextResponse.json({ success: false, message: "La clé API OpenAI n’est pas configurée." }, { status: 500 });
+
     const contentExcerpt =
 
       publication.content
@@ -382,6 +361,8 @@ SUJET
 ${title}
 
 ==================================================
+
+${visualSubjectDirection(input.instructions)}
 
 CONTENU DE RÉFÉRENCE
 
@@ -469,7 +450,7 @@ Représente l'ACTION, la DÉCISION, la VÉRIFICATION, le PROBLÈME ou le COMPORT
 
 ==================================================
 
-RÈGLE DE COMPOSITION PRIORITAIRE
+COMPOSITION PAR DÉFAUT (sauf consigne explicite sur la composition)
 
 ==================================================
 
@@ -507,7 +488,7 @@ DIRECTION VISUELLE POUR CETTE GÉNÉRATION
 
 ==================================================
 
-STYLE VISUEL LBMEDIA — RÈGLE PRIORITAIRE
+STYLE VISUEL LBMEDIA PAR DÉFAUT (sauf consigne explicite sur le style)
 
 ==================================================
 
@@ -914,127 +895,20 @@ Facilement recadrable.
 
 Le concept doit provenir du contenu réel du post.
 
-Le résultat final doit être immédiatement identifiable comme une illustration numérique éditoriale LBMedia et ne doit jamais pouvoir être confondu avec une photographie.
+Applique les instructions personnalisées de style lorsqu’elles sont présentes. Sans consigne, conserve le style d’illustration numérique éditoriale LBMedia.
 
 `.trim();
 
-    const result =
-
-      await openai.images.generate({
-
-        model: "gpt-image-2",
-
-        prompt,
-
-        size: "1536x1024",
-
-        quality: "medium",
-
+      const result = await new OpenAI({ apiKey }).images.generate({
+        model: "gpt-image-2", prompt, size: "1536x1024", quality: "medium",
       });
-
-    const imageBase64 =
-
-      result.data?.[0]
-
-        ?.b64_json;
-
-    if (!imageBase64) {
-
-      throw new Error(
-
-        "OpenAI n'a retourné aucun visuel exploitable."
-
-      );
-
+      const base64 = result.data?.[0]?.b64_json;
+      if (!base64) throw new Error("OpenAI n’a retourné aucun visuel exploitable.");
+      image = { bytes: Buffer.from(base64, "base64"), mime: "image/png", kind: "png" };
     }
+    const imageUrl = await storePublicationVisual(`publications/${groupId ?? id}`, image);
 
-    const imageBuffer =
-
-      Buffer.from(
-
-        imageBase64,
-
-        "base64"
-
-      );
-
-    const fileName =
-
-      `publications/${groupId ?? id}/${Date.now()}.png`;
-
-    const {
-
-      error: uploadError,
-
-    } = await supabaseAdmin
-
-      .storage
-
-      .from("news-visuals")
-
-      .upload(
-
-        fileName,
-
-        imageBuffer,
-
-        {
-
-          contentType:
-
-            "image/png",
-
-          cacheControl:
-
-            "3600",
-
-          upsert: false,
-
-        }
-
-      );
-
-    if (uploadError) {
-
-      throw new Error(
-
-        `Impossible d'enregistrer le visuel : ${uploadError.message}`
-
-      );
-
-    }
-
-    const {
-
-      data: publicUrlData,
-
-    } = supabaseAdmin
-
-      .storage
-
-      .from("news-visuals")
-
-      .getPublicUrl(
-
-        fileName
-
-      );
-
-    const imageUrl =
-
-      publicUrlData.publicUrl;
-
-    if (!imageUrl) {
-
-      throw new Error(
-
-        "Impossible de récupérer l'URL publique du visuel."
-
-      );
-
-    }
-
-    const imageAlt =
+    const imageAlt = input.image ? null :
 
       buildImageAlt(
 
@@ -1085,7 +959,7 @@ Le résultat final doit être immédiatement identifiable comme une illustration
 
       return NextResponse.json({
         success: true,
-        message: `Visuel commun généré et enregistré pour ${updatedMembers.length} support(s).`,
+        message: `Visuel commun ${input.image ? "importé" : "généré"} et enregistré pour ${updatedMembers.length} support(s).`,
         image_url: imageUrl,
         image_alt: imageAlt,
         publication: updatedMembers.find((member) => member.id === id),
@@ -1110,13 +984,14 @@ Le résultat final doit être immédiatement identifiable comme une illustration
 
     return NextResponse.json({
       success: true,
-      message: "Visuel généré et enregistré.",
+      message: input.image ? "Visuel importé et enregistré." : "Visuel généré et enregistré.",
       image_url: imageUrl,
       image_alt: imageAlt,
       publication: updatedPublication,
     });
 
   } catch (error) {
+    if (error instanceof VisualInputError) return NextResponse.json({ success: false, message: error.message }, { status: 400 });
     if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
 
     console.error(

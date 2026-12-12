@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { NextResponse } from "next/server";
 
+import { readVisualRequest, storePublicationVisual, VisualInputError, visualSubjectDirection } from "@/lib/publication-visuals";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 type RouteContext = {
@@ -8,10 +9,6 @@ type RouteContext = {
     id: string;
   }>;
 };
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-});
 
 const visualSceneDirections = [
   "une scène de terrain dans une entreprise locale, un commerce, un atelier ou un environnement professionnel réel, avec une activité crédible directement liée au sujet",
@@ -52,35 +49,21 @@ function getRandomItem<T>(
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: RouteContext
 ) {
-  if (
-    !process.env.OPENAI_API_KEY
-  ) {
-    return NextResponse.json(
-      {
-        success: false,
-        message:
-          "La clé API OpenAI n'est pas configurée.",
-      },
-      {
-        status: 500,
-      }
-    );
-  }
-
   const { id } =
     await context.params;
 
   try {
+    const input = await readVisualRequest(request);
     const {
       data: news,
       error: newsError,
     } = await supabaseAdmin
       .from("news")
       .select(
-        "id, title, content, image_url"
+        "id, title, content, image_url, updated_at"
       )
       .eq("id", id)
       .maybeSingle();
@@ -104,42 +87,8 @@ export async function POST(
       );
     }
 
-    const {
-      data: websitePublication,
-      error: publicationError,
-    } = await supabaseAdmin
-      .from("publications")
-      .select(
-        "id, focus_keyword, secondary_keywords"
-      )
-      .eq("news_id", id)
-      .eq(
-        "channel",
-        "website"
-      )
-      .maybeSingle();
-
-    if (publicationError) {
-      throw new Error(
-        publicationError.message
-      );
-    }
-
-    if (!websitePublication) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "La publication WordPress associée est introuvable.",
-        },
-        {
-          status: 404,
-        }
-      );
-    }
-
     if (
-      !news.title?.trim()
+      !input.image && !news.title?.trim()
     ) {
       return NextResponse.json(
         {
@@ -154,7 +103,7 @@ export async function POST(
     }
 
     if (
-      !news.content?.trim()
+      !input.image && !news.content?.trim()
     ) {
       return NextResponse.json(
         {
@@ -168,8 +117,13 @@ export async function POST(
       );
     }
 
+    let image = input.image;
+    if (!image) {
+      const apiKey = process.env.OPENAI_API_KEY;
+      if (!apiKey) return NextResponse.json({ success: false, message: "La clé API OpenAI n’est pas configurée." }, { status: 500 });
+
     const articleExcerpt =
-      news.content
+      (news.content ?? "")
         .trim()
         .replace(/\s+/g, " ")
         .slice(0, 2200);
@@ -193,22 +147,12 @@ export async function POST(
 Créer UNE ILLUSTRATION ÉDITORIALE HORIZONTALE pour accompagner un article du site LBMedia.
 
 SUJET DE L'ARTICLE :
-${news.title.trim()}
+${news.title?.trim()}
+
+${visualSubjectDirection(input.instructions)}
 
 CONTENU DE RÉFÉRENCE :
 ${articleExcerpt}
-
-THÈME PRINCIPAL :
-${
-  websitePublication.focus_keyword ||
-  "communication d'entreprise locale"
-}
-
-MOTS-CLÉS COMPLÉMENTAIRES :
-${
-  websitePublication.secondary_keywords ||
-  "entreprise locale, communication, activité professionnelle"
-}
 
 OBJECTIF :
 
@@ -227,7 +171,7 @@ DIRECTION VISUELLE POUR CETTE GÉNÉRATION :
 - ${framingDirection};
 - ${humanDirection}.
 
-STYLE VISUEL LBMEDIA — RÈGLE PRIORITAIRE :
+STYLE VISUEL LBMEDIA PAR DÉFAUT (sauf consigne explicite sur le style) :
 
 Créer une ILLUSTRATION NUMÉRIQUE ÉDITORIALE CONTEMPORAINE.
 
@@ -344,7 +288,8 @@ DIRECTION ARTISTIQUE :
 - créer une véritable scène éditoriale illustrée ;
 - rendu moderne, professionnel, élégant et clairement stylisé ;
 - environnement cohérent avec le sujet ;
-- privilégier les entreprises locales, commerces, ateliers, lieux professionnels, interactions clients, documents, objets et situations concrètes lorsque cela correspond au sujet ;
+
+- le décor doit illustrer l’action traitée, indépendamment du métier du lecteur ;
 - composition suffisamment riche mais aérée ;
 - profondeur, perspective et véritable mise en scène ;
 - 4 à 6 éléments visuels cohérents maximum ;
@@ -398,9 +343,7 @@ INTERDICTIONS ABSOLUES :
 
 IMPORTANT POUR LES DOCUMENTS ET OBJETS :
 
-Les documents, carnets, feuilles, écrans ou supports présents dans l'image servent uniquement à construire la scène.
-
-Ils ne doivent jamais devenir un moyen détourné d'afficher du texte, une interface, un wireframe, un diagramme, des coches, des symboles ou des éléments graphiques assimilables à une interface.
+Un écran peut être au premier plan si son rôle permet d’identifier l’action numérique. Utilise des formes abstraites pour suggérer cette action, sans reproduire une interface ou afficher du texte lisible.
 
 Le résultat doit être une véritable ILLUSTRATION ÉDITORIALE.
 
@@ -417,110 +360,40 @@ Le concept de l'image doit être choisi à partir du contenu réel de l'article.
 
 Ne pas utiliser une scène de bureau générique comme solution par défaut.
 
-Le résultat final doit être immédiatement identifiable comme une illustration numérique éditoriale LBMedia et ne doit jamais pouvoir être confondu avec une photographie.
+Applique les instructions personnalisées de style lorsqu’elles sont présentes. Sans consigne, conserve le style d’illustration numérique éditoriale LBMedia.
 `.trim();
 
-    const result =
-      await openai.images.generate({
-        model: "gpt-image-2",
-        prompt,
-        size: "1536x1024",
-        quality: "medium",
+      const result = await new OpenAI({ apiKey }).images.generate({
+        model: "gpt-image-2", prompt, size: "1536x1024", quality: "medium",
       });
-
-    const imageBase64 =
-      result.data?.[0]
-        ?.b64_json;
-
-    if (!imageBase64) {
-      throw new Error(
-        "OpenAI n'a retourné aucun visuel exploitable."
-      );
+      const base64 = result.data?.[0]?.b64_json;
+      if (!base64) throw new Error("OpenAI n’a retourné aucun visuel exploitable.");
+      image = { bytes: Buffer.from(base64, "base64"), mime: "image/png", kind: "png" };
     }
 
-    const imageBuffer =
-      Buffer.from(
-        imageBase64,
-        "base64"
-      );
-
-    const fileName =
-      `${id}/${Date.now()}.png`;
-
-    const {
-      error: uploadError,
-    } = await supabaseAdmin.storage
-      .from("news-visuals")
-      .upload(
-        fileName,
-        imageBuffer,
-        {
-          contentType:
-            "image/png",
-          cacheControl:
-            "3600",
-          upsert: false,
-        }
-      );
-
-    if (uploadError) {
-      throw new Error(
-        `Impossible d’enregistrer le visuel : ${uploadError.message}`
-      );
+    const imageUrl = await storePublicationVisual(id, image);
+    const { data: updatedNews, error: updateError } = await supabaseAdmin.rpc("update_news_shared_visual", {
+      p_news_id: id, p_expected_updated_at: news.updated_at, p_image_url: imageUrl,
+    });
+    if (updateError || !updatedNews) {
+      const code = updateError?.message ?? "";
+      const messages: Record<string, string> = {
+        NEWS_VISUAL_STALE: "L’actualité a changé pendant la préparation du visuel. Recharge la fiche puis réessaie.",
+        NEWS_VISUAL_BUSY: "Une diffusion Facebook vient d’être tentée. Vérifie son résultat avant de remplacer le visuel.",
+        NEWS_VISUAL_BREVO: "Une campagne Brevo existe déjà pour cette actualité. Vérifie ce brouillon avant de remplacer le visuel commun.",
+        LI_DISABLED: "Le parcours LinkedIn est suspendu. Le visuel commun ne peut pas être remplacé.",
+        LI_VISUAL_LOCKED: "Le visuel est verrouillé par une diffusion LinkedIn.",
+        LI_ATTEMPT_IN_PROGRESS: "Vérifie le résultat de la diffusion LinkedIn avant de remplacer le visuel.",
+      };
+      return NextResponse.json({ success: false, message: messages[code] ??
+        "Le nouveau visuel n’a pas pu être appliqué aux supports." }, { status: messages[code] ? 409 : 500 });
     }
-
-    const {
-      data: publicUrlData,
-    } = supabaseAdmin.storage
-      .from("news-visuals")
-      .getPublicUrl(
-        fileName
-      );
-
-    const imageUrl =
-      publicUrlData.publicUrl;
-
-    if (!imageUrl) {
-      throw new Error(
-        "Impossible de récupérer l’URL publique du visuel."
-      );
-    }
-
-    const {
-      data: updatedNews,
-      error: updateError,
-    } = await supabaseAdmin
-      .from("news")
-      .update({
-        image_url:
-          imageUrl,
-        updated_at:
-          new Date().toISOString(),
-      })
-      .eq("id", id)
-      .select("*")
-      .maybeSingle();
-
-    if (
-      updateError ||
-      !updatedNews
-    ) {
-      throw new Error(
-        updateError?.message ||
-          "Le visuel a été créé mais son URL n’a pas pu être enregistrée."
-      );
-    }
-
     return NextResponse.json({
-      success: true,
-      message:
-        "Visuel généré et enregistré.",
-      image_url:
-        imageUrl,
-      news:
-        updatedNews,
+      success: true, image_url: imageUrl, news: updatedNews,
+      message: input.image ? "Visuel importé et synchronisé." : "Visuel généré et synchronisé.",
     });
   } catch (error) {
+    if (error instanceof VisualInputError) return NextResponse.json({ success: false, message: error.message }, { status: 400 });
     console.error(
       "Visual generation error:",
       error
@@ -530,11 +403,7 @@ Le résultat final doit être immédiatement identifiable comme une illustration
       {
         success: false,
         message:
-          "Pénélope n'a pas pu générer le visuel.",
-        error:
-          error instanceof Error
-            ? error.message
-            : "Erreur inconnue",
+          "Le visuel n’a pas pu être préparé. Le visuel actuel est conservé.",
       },
       {
         status: 500,

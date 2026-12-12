@@ -9,6 +9,7 @@ import {
   useRef,
 } from "react";
 import { useRouter } from "next/navigation";
+import VisualOptions from "@/components/news/VisualOptions";
 
 import type {
   Publication,
@@ -281,6 +282,7 @@ export default function PublicationEditor({
      channel === "linkedin" ||
   channel === "facebook" ||
   channel === "google_business";
+  const [visualInstructions, setVisualInstructions] = useState("");
 
   useEffect(() => {
     syncFields(publication);
@@ -313,7 +315,7 @@ export default function PublicationEditor({
       ...(publication.group_id || (channel === "linkedin" && linkedInHistory?.visualLocked)
         ? {}
         : {
-            image_url: imageUrl || null,
+            ...(publication.news_id ? {} : { image_url: imageUrl || null }),
             image_alt: imageAlt || null,
           }),
       subject,
@@ -797,12 +799,17 @@ export default function PublicationEditor({
     }
   }
 
-  async function generateVisual() {
-    if (!supportsVisual) {
+  async function prepareVisual(file?: File) {
+    if (isBusy || !supportsVisual) {
       return;
     }
 
-    if (!content.trim()) {
+    if (file && file.size > 4 * 1024 * 1024) {
+      setError("Choisis un fichier image de 4 Mo maximum.");
+      return;
+    }
+
+    if (!file && !publication.news_id && !content.trim()) {
       setMessage(null);
       setError(
         "Le contenu du post doit être renseigné avant de générer un visuel."
@@ -814,7 +821,7 @@ export default function PublicationEditor({
     const confirmed =
       !imageUrl ||
       window.confirm(
-        "Le visuel actuel sera remplacé par une nouvelle proposition. Continuer ?"
+        "Remplacer le visuel actuel sur les supports associés en préparation ?"
       );
 
     if (!confirmed) {
@@ -826,16 +833,19 @@ export default function PublicationEditor({
     setError(null);
 
     try {
-      await updatePublication(
-        status,
-        scheduledAt
-      );
+      if (!file && !publication.news_id) await updatePublication(status, scheduledAt);
+      const upload = new FormData();
+      if (file) upload.set("file", file);
 
       const response =
         await fetch(
           `/api/publications/${publication.id}/generate-visual`,
           {
             method: "POST",
+            ...(file ? { body: upload } : {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ instructions: visualInstructions }),
+            }),
           }
         );
 
@@ -877,9 +887,8 @@ export default function PublicationEditor({
       }
 
       setMessage(
-        publication.group_id
-          ? "Visuel commun généré et synchronisé sur les supports associés."
-          : "Visuel généré et enregistré."
+        result.message ??
+          (publication.group_id ? "Visuel commun synchronisé sur les supports associés." : "Visuel enregistré.")
       );
       router.refresh();
     } catch (
@@ -2298,22 +2307,29 @@ export default function PublicationEditor({
                 <button
                   type="button"
                   onClick={
-                    generateVisual
+                    () => prepareVisual()
                   }
                   disabled={
                     isBusy ||
-                    !content.trim()
+                    (!publication.news_id && !content.trim())
                   }
                   className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isGeneratingVisual
-                    ? "Génération du visuel..."
+                    ? "Préparation du visuel…"
                     : imageUrl
                       ? "Régénérer le visuel"
                       : "Générer le visuel"}
                 </button>
               ) : null}
             </div>
+
+            {canEdit && !(channel === "linkedin" && linkedInHistory?.visualLocked) ? (
+              <div className="mt-4">
+                <VisualOptions instructions={visualInstructions} onInstructions={setVisualInstructions}
+                  onFile={file => void prepareVisual(file)} disabled={isBusy} />
+              </div>
+            ) : null}
 
             {imageUrl ? (
               <div className="mt-5">
