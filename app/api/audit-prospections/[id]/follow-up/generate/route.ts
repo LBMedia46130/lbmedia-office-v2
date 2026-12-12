@@ -3,6 +3,7 @@ import {
   NextResponse,
 } from "next/server";
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import {
   getAuditProspectionById,
 } from "@/lib/audit-prospections";
@@ -366,7 +367,8 @@ Retourne UNIQUEMENT cet objet JSON valide :
     const completion =
       await openai.chat.completions.create({
         model:
-          "gpt-5-mini",
+          openAIModels.followUp,
+        reasoning_effort: "low",
         messages: [
           {
             role:
@@ -429,6 +431,8 @@ Retourne UNIQUEMENT cet objet JSON valide :
       },
     });
   } catch (error) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.followUp);
+    if (unavailable) return unavailable;
     console.error(
       "Audit prospection follow-up generation error:",
       error

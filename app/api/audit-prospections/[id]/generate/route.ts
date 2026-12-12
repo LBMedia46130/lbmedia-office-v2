@@ -3,6 +3,7 @@ import {
   NextResponse,
 } from "next/server";
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import {
   getWebsiteAuditById,
   getWebsiteAuditCommercialDiagnosis,
@@ -634,7 +635,7 @@ async function generateWithOpenAI(
   const completion =
     await openai.chat.completions.create({
       model:
-        "gpt-5-mini",
+        openAIModels.editorial,
       messages,
       response_format: {
         type:
@@ -1374,6 +1375,8 @@ Retourne UNIQUEMENT :
         updated,
     });
   } catch (error) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.editorial);
+    if (unavailable) return unavailable;
     console.error(
       "Audit prospection generation error:",
       error

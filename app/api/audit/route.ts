@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const openai = new OpenAI({
@@ -2734,7 +2735,7 @@ Classe-les selon leur impact business probable.
       await openai.chat.completions.create(
         {
           model:
-            "gpt-5-mini",
+            openAIModels.editorial,
           messages:
             [
               {
@@ -2813,6 +2814,8 @@ Classe-les selon leur impact business probable.
   } catch (
     error
   ) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.editorial);
+    if (unavailable) return unavailable;
     console.error(
       "Website audit error:",
       error

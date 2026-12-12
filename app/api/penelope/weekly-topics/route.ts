@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import { NextResponse } from "next/server";
 
 export const maxDuration = 60;
@@ -469,7 +470,7 @@ export async function POST(
 
     const response =
       await openai.responses.create({
-        model: "gpt-5-mini",
+        model: openAIModels.editorial,
 
         instructions: `
 Tu es Pénélope, l'assistante éditoriale de LBMedia.
@@ -731,6 +732,8 @@ Utilise ces évaluations pour ajuster la pertinence de tes choix. Ne répète pa
       topics: result.topics,
     });
   } catch (error) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.editorial);
+    if (unavailable) return unavailable;
     console.error(
       "Weekly topics generation error:",
       error

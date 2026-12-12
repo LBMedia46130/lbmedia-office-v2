@@ -14,6 +14,8 @@ import {
   updateAuditProspection,
 } from "@/lib/audit-prospections";
 
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
+
 export const dynamic =
   "force-dynamic";
 
@@ -817,7 +819,7 @@ NE REPRENDS PAS automatiquement sa palette de couleurs.
 
     formData.append(
       "model",
-      "gpt-image-2"
+      openAIModels.image
     );
 
     formData.append(
@@ -888,6 +890,8 @@ NE REPRENDS PAS automatiquement sa palette de couleurs.
     if (
       !imageResponse.ok
     ) {
+      const unavailable = unavailableOpenAIModel({ status: imageResponse.status, code: result.error?.code }, openAIModels.image);
+      if (unavailable) return unavailable;
       throw new Error(
         result.error?.message ??
           `OpenAI a refusé la génération (HTTP ${imageResponse.status}).`

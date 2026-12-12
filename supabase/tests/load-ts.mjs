@@ -14,6 +14,7 @@ export function testLoader(overrides={},globals={}) {
       target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
     const context={module,exports:module.exports,require:name=>{
       if(name in overrides)return overrides[name];
+      if(name==='server-only')return {};
       if(name.startsWith('@/')) {
         const base=name.slice(2);return load(fs.existsSync(path.join(root,base+'.ts'))?base+'.ts':base+'.tsx');
       }

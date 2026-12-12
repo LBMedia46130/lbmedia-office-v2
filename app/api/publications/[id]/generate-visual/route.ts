@@ -3,6 +3,7 @@ import { readVisualRequest, storePublicationVisual, VisualInputError, visualSubj
 import { linkedInVisualContext, linkedInRpc, editLinkedIn, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
 import type { Publication } from "@/lib/news";
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 
 import {
 
@@ -900,7 +901,7 @@ Applique les instructions personnalisées de style lorsqu’elles sont présente
 `.trim();
 
       const result = await new OpenAI({ apiKey }).images.generate({
-        model: "gpt-image-2", prompt, size: "1536x1024", quality: "medium",
+        model: openAIModels.image, prompt, size: "1536x1024", quality: "medium",
       });
       const base64 = result.data?.[0]?.b64_json;
       if (!base64) throw new Error("OpenAI n’a retourné aucun visuel exploitable.");
@@ -991,6 +992,8 @@ Applique les instructions personnalisées de style lorsqu’elles sont présente
     });
 
   } catch (error) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.image);
+    if (unavailable) return unavailable;
     if (error instanceof VisualInputError) return NextResponse.json({ success: false, message: error.message }, { status: 400 });
     if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
 

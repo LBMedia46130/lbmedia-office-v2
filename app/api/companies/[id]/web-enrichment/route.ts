@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import { NextResponse } from "next/server";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -96,7 +97,7 @@ export async function POST(
 
     const response =
       await openai.responses.create({
-        model: "gpt-5-mini",
+        model: openAIModels.editorial,
 
         tools: [
           {
@@ -312,6 +313,8 @@ Recherche maintenant les informations publiques fiables de cette entreprise.
       enrichment,
     });
   } catch (error) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.editorial);
+    if (unavailable) return unavailable;
     console.error(
       "Company web enrichment error:",
       error

@@ -1,5 +1,6 @@
 import { linkedInMode, editLinkedIn, assertLinkedInEditable, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import { NextResponse } from "next/server";
 
 import { getLbmediaContext } from "@/lib/lbmedia-context";
@@ -116,7 +117,8 @@ export async function POST(
 
     const response =
       await openai.responses.create({
-        model: "gpt-5-mini",
+        model: openAIModels.followUp,
+        reasoning: { effort: "low" },
 
         instructions: `
 Tu es Pénélope, l'assistante éditoriale de LBMedia.
@@ -278,6 +280,8 @@ Si le sujet concerne la radio, n'invente aucune fréquence, aucun nombre de spot
         updatedPublication,
     });
   } catch (error) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.followUp);
+    if (unavailable) return unavailable;
     if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
     console.error(
       "LinkedIn follow-up generation error:",

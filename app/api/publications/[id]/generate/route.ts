@@ -1,5 +1,6 @@
 import { linkedInMode, editLinkedIn, assertLinkedInEditable, linkedInVisualContext, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import { NextResponse } from "next/server";
 
 import { getLbmediaContext } from "@/lib/lbmedia-context";
@@ -682,7 +683,7 @@ IMPORTANT :
   try {
     const response =
       await openai.responses.create({
-        model: "gpt-5-mini",
+        model: openAIModels.editorial,
 
         instructions: `
 Tu travailles pour LBMedia.
@@ -989,6 +990,8 @@ N'utilise aucun bloc Markdown.
     });
   } catch (error) {
     if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
+    const unavailable = unavailableOpenAIModel(error, openAIModels.editorial);
+    if (unavailable) return unavailable;
     console.error(
       "Publication generation error:",
       error

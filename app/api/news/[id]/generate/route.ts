@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import { NextResponse } from "next/server";
 
 import { getLbmediaContext } from "@/lib/lbmedia-context";
@@ -96,7 +97,7 @@ export async function POST(
 
     const response =
       await openai.responses.create({
-        model: "gpt-5-mini",
+        model: openAIModels.editorial,
 
         instructions: `
 Tu es Pénélope, l'assistante éditoriale de LBMedia.
@@ -352,6 +353,8 @@ Contraintes importantes :
       news: updatedNews,
     });
   } catch (error) {
+    const unavailable = unavailableOpenAIModel(error, openAIModels.editorial);
+    if (unavailable) return unavailable;
     console.error(
       "News generation error:",
       error
