@@ -4,6 +4,7 @@ import http from "node:http";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { analysis, emails, script } from "./dot-simulation.mjs";
 
 const requireTools = createRequire(
   path.resolve(process.env.LBMEDIA_TEST_TOOLS, "package.json"),
@@ -29,6 +30,15 @@ await db.exec(
     "utf8",
   ),
 );
+await db.exec(
+  fs.readFileSync("supabase/tests/dot-prospection-schema.sql", "utf8"),
+);
+await db.exec(
+  fs.readFileSync(
+    "supabase/migrations/20261214225015_dot_prospections.sql",
+    "utf8",
+  ),
+);
 await db.exec("set role service_role");
 const adapter = http.createServer(async (req, res) => {
   const url = new URL(req.url, mock);
@@ -49,7 +59,35 @@ const adapter = http.createServer(async (req, res) => {
           ]);
     return send(result.rows[0].d);
   }
+  if (req.method === "POST" && table === "dot_prospection_write") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const p = JSON.parse(raw);
+    assert.equal(p.p_action, "save");
+    return send(
+      (
+        await db.query("select dot_prospection_write($1,$2,$3,$4) d", [
+          p.p_id,
+          p.p_revision,
+          p.p_action,
+          JSON.stringify(p.p_data),
+        ])
+      ).rows[0].d,
+    );
+  }
   assert.equal(req.method, "GET");
+  if (table === "audit_prospections") {
+    const id = url.searchParams.get("dot_opportunity_id")?.slice(3);
+    return send(
+      (
+        await db.query(
+          "select * from audit_prospections" +
+            (id ? " where dot_opportunity_id=$1" : ""),
+          id ? [id] : [],
+        )
+      ).rows,
+    );
+  }
   if (!["companies", "company_contacts", "opportunities"].includes(table))
     return send([]);
   const column = table === "companies" ? "id" : "company_id";
@@ -172,10 +210,21 @@ try {
       .first()
       .waitFor();
   const snap = async (name) => {
-    if (process.env.DOT_SCREEN)
-      await page.screenshot({
-        path: path.join(process.env.DOT_SCREEN, name + ".png"),
+    if (!process.env.DOT_SCREEN) return;
+    const full = ["analyse", "appel", "courriel", "reprise"].includes(name);
+    const viewport = page.viewportSize();
+    if (full) {
+      await page.setViewportSize({
+        width: viewport.width,
+        height: await page.evaluate(() => document.documentElement.scrollHeight),
       });
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
+    await page.screenshot({
+      fullPage: full,
+      path: path.join(process.env.DOT_SCREEN, name + ".png"),
+    });
+    if (full) await page.setViewportSize(viewport);
   };
   await snap("tableau");
   await page.locator("dialog summary").first().click();
@@ -193,6 +242,9 @@ try {
   await snap("bilan");
   const links = page.locator("dialog a");
   assert.equal(await links.count(), 3);
+  const companyLinks = await links.evaluateAll((links) =>
+    links.map((a) => a.getAttribute("href")),
+  );
   const href = await links.last().getAttribute("href");
   await button("Relancer l’analyse").click();
   await page.getByText("Opportunité déjà importée").first().waitFor();
@@ -212,6 +264,122 @@ try {
   ).rows[0];
   await page.goto(base + "/companies/" + old.company_id);
   await page.getByText("Proposition historique").first().waitFor();
+  // Parcours 11B. Seule la génération est simulée, la sauvegarde utilise la RPC locale.
+  let prospect = 0;
+  await page.route("**/api/companies/*/dot/*", async (route) => {
+    const { action, work } = route.request().postDataJSON();
+    if (action === "save") return route.continue();
+    assert.ok(["analysis", "email", "call"].includes(action));
+    const result =
+      action === "call"
+        ? { call: script }
+        : action === "analysis"
+          ? { analysis }
+          : work.body
+            ? {
+                subject: "Une galerie à Gramat",
+                body: "Bonjour, un échange cette semaine ?",
+              }
+            : emails[prospect];
+    return route.fulfill({ json: { success: true, result } });
+  });
+  const enter = async (i) => {
+    prospect = i;
+    await page.goto(base + companyLinks[i]);
+    await page
+      .getByRole("link", { name: "Préparer une prospection avec Pénélope" })
+      .first()
+      .click();
+    await page.getByLabel("Approche commerciale").waitFor();
+  };
+  await enter(0);
+  assert.equal(
+    await page.getByLabel("Approche commerciale").inputValue(),
+    "Communication Web et Radio",
+  );
+  await button("Préparer la trame d’appel").click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("textarea[readonly]") ||
+      Array.from(document.querySelectorAll("textarea")).some((t) =>
+        t.value.includes("réouverture"),
+      ),
+  );
+  await button("Copier la trame").click();
+  await page.getByText("Texte copié.").waitFor();
+  await snap("appel");
+  await button("Enregistrer le brouillon").click();
+  await button("Brouillon enregistré").waitFor();
+  await page.reload();
+  await page
+    .getByText("Préparer une prospection avec Pénélope", { exact: true })
+    .waitFor();
+  await snap("reprise");
+  assert.equal(await page.locator("textarea").last().inputValue(), script);
+  await db.query(
+    "insert into opportunities(company_id,title,dot_key,dot_payload,dot_imported_at) select company_id,'Autre contexte','another',dot_payload || jsonb_build_object('motif','Deuxième signal distinct'),now() from opportunities where company_id=$1 and dot_key is not null",
+    [companyLinks[0].split("/").pop()],
+  );
+  await page.reload();
+  await page.getByRole("link", { name: /Autre contexte/ }).click();
+  await page
+    .getByText("Deuxième signal distinct", { exact: true })
+    .first()
+    .waitFor();
+  assert.equal(await page.locator("textarea").last().inputValue(), "");
+  await enter(1);
+  await page
+    .getByLabel("Instructions complémentaires pour Pénélope")
+    .fill("Insister sur la proximité.");
+  await button("Rédiger l’e-mail").click();
+  await button("Retravailler l’e-mail").waitFor();
+  await page
+    .getByLabel("Objet", { exact: true })
+    .fill("Montrer les créations de Mode Créa");
+  await button("Retravailler l’e-mail").click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("input[maxlength='240']").value ===
+      "Une galerie à Gramat",
+  );
+  await button("Restaurer la version précédente").click();
+  assert.equal(
+    await page.getByLabel("Objet", { exact: true }).inputValue(),
+    "Montrer les créations de Mode Créa",
+  );
+  assert.equal(await button("Envoyer via Exchange").isEnabled(), false);
+  await button("Enregistrer le brouillon").click();
+  await button("Brouillon enregistré").waitFor();
+  await page.reload();
+  await button("Envoyer via Exchange").click();
+  await button("Confirmer l’envoi").waitFor();
+  await snap("courriel");
+  await button("Annuler").click();
+  await enter(2);
+  await button("Analyse commerciale").click();
+  await button("Analyser l’opportunité").click();
+  await page.getByText(analysis.signaux).waitFor();
+  await snap("analyse");
+  await button("E-mail").click();
+  await button("Rédiger l’e-mail").click();
+  await button("Retravailler l’e-mail").waitFor();
+  assert.equal(
+    await page.locator("textarea").last().inputValue(),
+    emails[2].body,
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  assert.equal(
+    (await db.query("select * from audit_prospection_messages")).rows.length,
+    0,
+  );
+  console.log(
+    "11B Chrome OK — 3 contextes, analyse, appel, copie, e-mail, révision, restauration, brouillons, confirmation annulée, mobile.",
+  );
   assert.deepEqual(errors, []);
   console.log(
     "Chrome OK — collage, fichier, analyse, sélection, sources, import, bilan, doublons, fiche Dot et historique.",

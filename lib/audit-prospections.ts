@@ -19,7 +19,8 @@ export type AuditProspectionProposalType =
 export type AuditProspection = {
   id: string;
   company_id: string;
-  website_audit_id: string;
+  website_audit_id: string | null;
+  dot_opportunity_id?: string | null;
 
   status: AuditProspectionStatus;
 
@@ -96,6 +97,7 @@ const auditProspectionSelect = `
   id,
   company_id,
   website_audit_id,
+  dot_opportunity_id,
   status,
   proposal_type,
   recipient_email,
@@ -195,6 +197,7 @@ export async function getAuditProspectionById(
       "id",
       prospectionId
     )
+    .not("website_audit_id","is",null)
     .maybeSingle();
 
   if (error) {
@@ -467,6 +470,7 @@ export async function updateAuditProspection(
   } = await supabaseAdmin
     .from("audit_prospections")
     .update(payload)
+    .not("website_audit_id","is",null)
     .eq(
       "id",
       prospectionId
@@ -539,6 +543,7 @@ export async function deleteAuditProspection(
         company_id
       `
     )
+    .not("website_audit_id","is",null)
     .eq(
       "id",
       prospectionId

@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-type ProspectionStatus = "draft" | "ready" | "sent" | "follow_up" | "replied";
+type ProspectionStatus = "draft" | "ready" | "sent" | "follow_up" | "replied" | "stopped";
 type Prospection = {
   id: string;
   company_id: string;
+  dot_opportunity_id?: string | null;
   status: ProspectionStatus;
   recipient_email: string | null;
   subject: string | null;
@@ -31,6 +32,7 @@ const statusLabels: Record<ProspectionStatus, string> = {
   sent: "Envoyée",
   follow_up: "Suivi / relance",
   replied: "Réponse reçue",
+  stopped: "Relances stoppées",
 };
 export default function ProspectionHistoryPage() {
   const [prospections, setProspections] = useState<Prospection[]>([]);
@@ -40,11 +42,13 @@ export default function ProspectionHistoryPage() {
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
   const [pagination, setPagination] = useState<Pagination>({ page: 1, limit: 25, total: 0, totalPages: 1 });
-  const [loading, setLoading] = useState(true);
+  const queryKey = JSON.stringify([page,search,status]);
+  const [loadedKey, setLoadedKey] = useState("");
+  const loading = queryKey !== loadedKey;
   const [error, setError] = useState<string | null>(null);
-  async function loadProspections(targetPage = page, targetSearch = search, targetStatus = status) {
-    setLoading(true);
-    setError(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadProspections(targetPage:number,targetSearch:string,targetStatus:string) {
     try {
       const params = new URLSearchParams({
         page: String(targetPage),
@@ -56,8 +60,10 @@ export default function ProspectionHistoryPage() {
       if (targetStatus) {
         params.set("status", targetStatus);
       }
-      const response = await fetch(`/api/companies/prospection/history?${params.toString()}`, { cache: "no-store" });
+      const response = await fetch(`/api/companies/prospection/history?${params.toString()}`, { cache: "no-store", signal:controller.signal });
       const data = await response.json();
+      if(controller.signal.aborted)return;
+      setError(null);
       if (!response.ok || !data.success) {
         throw new Error(data.message ?? "Impossible de charger l’historique.");
       }
@@ -65,14 +71,16 @@ export default function ProspectionHistoryPage() {
       setCompanies(Array.isArray(data.companies) ? data.companies : []);
       setPagination(data.pagination ?? { page: targetPage, limit: 25, total: 0, totalPages: 1 });
     } catch (loadError) {
+      if(controller.signal.aborted)return;
+      setProspections([]);
       setError(loadError instanceof Error ? loadError.message : "Impossible de charger l’historique.");
     } finally {
-      setLoading(false);
+      if(!controller.signal.aborted)setLoadedKey(queryKey);
     }
   }
-  useEffect(() => {
     void loadProspections(page, search, status);
-  }, [page, search, status]);
+    return () => controller.abort();
+  }, [page, search, status,queryKey]);
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPage(1);
@@ -120,6 +128,7 @@ export default function ProspectionHistoryPage() {
                 <option value="sent">Envoyée</option>
                 <option value="follow_up">Suivi / relance</option>
                 <option value="replied">Réponse reçue</option>
+                <option value="stopped">Relances stoppées</option>
               </select>
             </div>
           </div>
@@ -152,7 +161,7 @@ export default function ProspectionHistoryPage() {
                         <td className="whitespace-nowrap px-4 py-4 text-sm text-slate-600">{formatDate(prospection.sent_at)}</td>
                         <td className="whitespace-nowrap px-4 py-4 text-sm text-slate-600">{formatDate(prospection.follow_up_at)}</td>
                         <td className="px-4 py-4"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{statusLabels[prospection.status]}</span></td>
-                        <td className="px-4 py-4 text-right"><Link href={`/companies/${prospection.company_id}`} className="inline-flex rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100">Ouvrir</Link></td>
+                        <td className="px-4 py-4 text-right"><Link href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : ""}`} className="inline-flex rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100">Ouvrir</Link></td>
                       </tr>
                     ))}
                   </tbody>

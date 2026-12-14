@@ -10,6 +10,7 @@ import {
 } from "next/navigation";
 
 type AuditProspectionFollowUpProps = {
+  dot?: {url:string;revision:string};
   prospectionId: string;
 
   status:
@@ -57,6 +58,7 @@ type ApiResult = {
 };
 
 export default function AuditProspectionFollowUp({
+  dot,
   prospectionId,
   status,
   sentAt,
@@ -173,7 +175,7 @@ export default function AuditProspectionFollowUp({
         new Date(
           followUpAt
         ).getTime() <=
-          Date.now()
+          new Date().getTime()
     );
 
   async function updateProspection(
@@ -205,10 +207,10 @@ export default function AuditProspectionFollowUp({
     try {
       const response =
         await fetch(
-          `/api/audit-prospections/${prospectionId}`,
+          dot?.url ?? `/api/audit-prospections/${prospectionId}`,
           {
             method:
-              "PATCH",
+              dot ? "POST" : "PATCH",
 
             headers: {
               "Content-Type":
@@ -217,7 +219,7 @@ export default function AuditProspectionFollowUp({
 
             body:
               JSON.stringify(
-                payload
+                dot ? {...payload,action:"track",revision:dot.revision} : payload
               ),
           }
         );
@@ -269,9 +271,7 @@ export default function AuditProspectionFollowUp({
     }
 
     const followUpDateTime =
-      new Date(
-        `${followUpDate}T09:00:00`
-      );
+      parisMorning(followUpDate);
 
     if (
       Number.isNaN(
@@ -376,10 +376,11 @@ export default function AuditProspectionFollowUp({
     try {
       const response =
         await fetch(
-          `/api/audit-prospections/${prospectionId}/follow-up/generate`,
+          dot?.url ?? `/api/audit-prospections/${prospectionId}/follow-up/generate`,
           {
             method:
               "POST",
+            ...(dot ? {headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"follow",revision:dot.revision})}:{}),
           }
         );
 
@@ -529,7 +530,7 @@ export default function AuditProspectionFollowUp({
     try {
       const response =
         await fetch(
-          `/api/audit-prospections/${prospectionId}/follow-up/send`,
+          dot?.url ?? `/api/audit-prospections/${prospectionId}/follow-up/send`,
           {
             method:
               "POST",
@@ -541,6 +542,7 @@ export default function AuditProspectionFollowUp({
 
             body:
               JSON.stringify({
+                ...(dot ? {action:"sendFollow",revision:dot.revision,number:generatedFollowUp.number,previousMessageId:generatedFollowUp.previousMessageId}:{}),
                 confirmedRecipientEmail:
                   recipientEmail,
 
@@ -596,7 +598,7 @@ export default function AuditProspectionFollowUp({
       );
 
       setMessage(
-        `Relance ${sequenceNumber} envoyée avec succès. Une nouvelle date de suivi a été proposée à J+7.`
+        dot ? "Relance acceptée par Exchange. Livraison non confirmée. Suivi proposé à J+7." : `Relance ${sequenceNumber} envoyée avec succès. Une nouvelle date de suivi a été proposée à J+7.`
       );
 
       router.refresh();
@@ -741,7 +743,7 @@ export default function AuditProspectionFollowUp({
                 htmlFor={`follow-up-${prospectionId}`}
                 className="text-[10px] font-bold uppercase tracking-[0.14em] text-violet-500"
               >
-                Date de relance
+                Date de relance · 9 h (Paris)
               </label>
 
               <input
@@ -1119,6 +1121,15 @@ async function readJsonResponse(
   }
 }
 
+// 09 h est hors des heures ambiguës lors des deux changements d’heure.
+function parisMorning(day:string) {
+  const date=new Date(day+"T09:00:00Z");
+  if(Number.isNaN(date.getTime())) return date;
+  const hour=Number(new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Paris",hour:"2-digit",hourCycle:"h23"}).formatToParts(date).find(p=>p.type==="hour")?.value);
+  date.setUTCHours(18-hour);
+  return date;
+}
+
 function toDateInputValue(
   value: string
 ) {
@@ -1133,26 +1144,7 @@ function toDateInputValue(
     return "";
   }
 
-  const year =
-    date.getFullYear();
-
-  const month =
-    String(
-      date.getMonth() + 1
-    ).padStart(
-      2,
-      "0"
-    );
-
-  const day =
-    String(
-      date.getDate()
-    ).padStart(
-      2,
-      "0"
-    );
-
-  return `${year}-${month}-${day}`;
+  return new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Paris"}).format(date);
 }
 
 function formatDate(
@@ -1172,6 +1164,7 @@ function formatDate(
   return new Intl.DateTimeFormat(
     "fr-FR",
     {
+      timeZone:"Europe/Paris",
       dateStyle:
         "long",
     }
@@ -1195,6 +1188,7 @@ function formatDateTime(
   return new Intl.DateTimeFormat(
     "fr-FR",
     {
+      timeZone:"Europe/Paris",
       dateStyle:
         "short",
 

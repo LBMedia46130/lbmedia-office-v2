@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 export const dynamic = "force-dynamic";
-const allowedStatuses = ["draft", "ready", "sent", "follow_up", "replied"] as const;
+const allowedStatuses = ["draft", "ready", "sent", "follow_up", "replied","stopped"] as const;
 export async function GET(request: NextRequest) {
   try {
     const searchParams = request.nextUrl.searchParams;
@@ -28,6 +28,7 @@ export async function GET(request: NextRequest) {
       .select(`
         id,
         company_id,
+        dot_opportunity_id,
         status,
         recipient_email,
         subject,

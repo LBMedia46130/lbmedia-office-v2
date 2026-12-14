@@ -535,7 +535,7 @@ export async function POST(
         `Impossible de charger la prospection : ${prospectionError.message}`
       );
     }
-    if (!prospection) {
+    if (!prospection?.website_audit_id) {
       return NextResponse.json(
         {
           success: false,

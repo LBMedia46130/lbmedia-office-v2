@@ -737,7 +737,7 @@ export async function POST(
       );
     }
     if (
-      !prospection
+      !prospection?.website_audit_id
     ) {
       return NextResponse.json(
         {

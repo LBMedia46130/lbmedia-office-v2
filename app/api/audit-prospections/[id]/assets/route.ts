@@ -132,6 +132,7 @@ export async function POST(
         "id",
         id
       )
+      .not("website_audit_id","is",null)
       .maybeSingle();
 
     if (prospectionError) {

@@ -16,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       .select("id,company_id,website_audit_id,proposal_type,before_image_url,after_image_url,attachment_url,sent_at,sent_attachment_url")
       .eq("id", id).maybeSingle();
     if (error) throw error;
-    if (!data) return Response.json({ message: "Prospection introuvable." }, { status: 404, headers });
+    if (!data?.website_audit_id) return Response.json({ message: "Prospection introuvable." }, { status: 404, headers });
 
     if ((kind === "stored-proposal" || kind === "sent-proposal") && !data.sent_at) {
       return Response.json({ message: "Cette prospection n’a pas encore été envoyée." }, { status: 404, headers });

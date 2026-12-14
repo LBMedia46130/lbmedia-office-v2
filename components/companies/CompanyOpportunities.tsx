@@ -183,8 +183,11 @@ function OpportunityCard({
             </div>
 
             {opportunity.dot_payload && opportunity.dot_imported_at && (
-              <DotDetails item={opportunity.dot_payload} companyId={opportunity.company_id}
+              <><DotDetails item={opportunity.dot_payload} companyId={opportunity.company_id}
                 imported={opportunity.dot_imported_at} version={opportunity.dot_version ?? "1.1"} />
+              <a href={`/companies/${companyId}/dot/${opportunity.id}`} className="mt-4 inline-block rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+                Préparer une prospection avec Pénélope
+              </a></>
             )}
 
             {opportunity.description && (

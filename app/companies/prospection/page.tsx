@@ -160,7 +160,7 @@ export default async function ProspectionPage({
         <PageBanner
           eyebrow="CRM"
           title="Prospection"
-          description="Pilotage des propositions commerciales issues des audits et suivi des relances."
+          description="Préparation des prises de contact Dot, propositions après audit et suivi des relances."
         />
         <DotImport />
         <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-7">
@@ -282,7 +282,7 @@ export default async function ProspectionPage({
                     key={
                       prospection.id
                     }
-                    href={`/companies/${prospection.company_id}`}
+                    href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : ""}`}
                     className="group flex flex-col gap-4 rounded-xl border border-amber-200 bg-white px-5 py-4 transition hover:border-amber-300 hover:shadow-sm sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
@@ -294,7 +294,7 @@ export default async function ProspectionPage({
                       <p className="mt-1 truncate text-sm text-slate-500">
                         {prospection.sent_subject ||
                           prospection.subject ||
-                          "Prospection après audit"}
+                          (prospection.dot_opportunity_id ? "Prospection Dot" : "Prospection après audit")}
                       </p>
                       {prospection.recipient_email ? (
                         <p className="mt-1 text-xs text-slate-400">
@@ -459,7 +459,7 @@ export default async function ProspectionPage({
                       key={
                         prospection.id
                       }
-                      href={`/companies/${prospection.company_id}`}
+                      href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : ""}`}
                       className="grid gap-4 px-5 py-5 transition hover:bg-slate-50 lg:grid-cols-[minmax(220px,1.2fr)_minmax(220px,1.4fr)_150px_150px_120px] lg:items-center"
                     >
                       <div className="min-w-0">
@@ -907,6 +907,7 @@ function formatDate(
   return new Intl.DateTimeFormat(
     "fr-FR",
     {
+      timeZone: "Europe/Paris",
       dateStyle:
         "short",
     }

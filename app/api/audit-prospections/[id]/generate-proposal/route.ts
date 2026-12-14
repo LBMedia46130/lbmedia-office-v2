@@ -103,7 +103,7 @@ export async function POST(
       );
     }
 
-    if (!prospection) {
+    if (!prospection?.website_audit_id) {
       return NextResponse.json(
         {
           success: false,
