@@ -1,6 +1,9 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 export type Opportunity = {
+  dot_payload?: import("@/lib/dot").Dot | null;
+  dot_version?: string | null;
+  dot_imported_at?: string | null;
   id: string;
   company_id: string;
   title: string;

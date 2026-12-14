@@ -13,6 +13,7 @@ import {
   updateOpportunity,
 } from "@/app/companies/[id]/opportunityActions";
 import type { Opportunity } from "@/lib/opportunities";
+import DotDetails from "./DotDetails";
 
 type CompanyOpportunitiesProps = {
   companyId: string;
@@ -180,6 +181,11 @@ function OpportunityCard({
 
               <StatusBadge status={opportunity.status} />
             </div>
+
+            {opportunity.dot_payload && opportunity.dot_imported_at && (
+              <DotDetails item={opportunity.dot_payload} companyId={opportunity.company_id}
+                imported={opportunity.dot_imported_at} version={opportunity.dot_version ?? "1.1"} />
+            )}
 
             {opportunity.description && (
               <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">

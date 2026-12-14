@@ -1,4 +1,5 @@
 import Link from "next/link";
+import DotImport from "@/components/companies/DotImport";
 import PageBanner from "@/components/dashboard/PageBanner";
 import {
   getCompanies,
@@ -54,8 +55,7 @@ export default async function ProspectionPage({
         ]
       )
     );
-  const now =
-    Date.now();
+  const now = new Date().getTime();
   const rows =
     prospections.map(
       (prospection) => ({
@@ -162,6 +162,7 @@ export default async function ProspectionPage({
           title="Prospection"
           description="Pilotage des propositions commerciales issues des audits et suivi des relances."
         />
+        <DotImport />
         <section className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-7">
           <StatCard
             href="/companies/prospection?status=draft"
