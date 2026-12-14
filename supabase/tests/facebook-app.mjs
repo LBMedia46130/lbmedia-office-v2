@@ -6,7 +6,7 @@ import { testLoader } from './load-ts.mjs';
 const image = 'https://storage.example.invalid/shared.png';
 const dueAt = '2024-01-01T10:00:00Z';
 const oldDate = '2023-01-01T10:00:00Z';
-const env = { CRON_SECRET: 'fake-cron', ALLOW_FACEBOOK_PUBLISHING: 'true', META_PAGE_ID: '5', META_PAGE_ACCESS_TOKEN: 'fake-meta' };
+const env = { VERCEL_ENV: 'production', CRON_SECRET: 'fake-cron', ALLOW_FACEBOOK_PUBLISHING: 'true', META_PAGE_ID: '5', META_PAGE_ACCESS_TOKEN: 'fake-meta' };
 
 function publication(id, status, extra = {}) {
   return { id, status, channel: 'facebook', content: 'Texte fictif', link_url: 'https://example.invalid/',
@@ -162,4 +162,38 @@ test('Drapeau Facebook du scheduler désactivé : programmation conservée', asy
   assert.equal((await f.scheduler()).blocked, 1);
   assert.equal(row.status, 'scheduled');
   assert.equal(f.calls.length, 0);
+});
+
+for (const stage of [undefined, 'development', 'preview']) {
+  test('Facebook hors production : aucun envoi ni réservation (' + String(stage) + ')', async () => {
+    const row = publication('fb', 'scheduled');
+    const before = { ...row };
+    const f = fixture([row], { config: { VERCEL_ENV: stage } });
+    assert.equal((await f.manual(row.id)).status, 403);
+    assert.equal((await f.scheduler()).blocked, 1);
+    assert.deepEqual(row, before);
+    assert.equal(f.calls.length, 0);
+  });
+}
+
+test('Motifs limités aux supports planifiés, reprise sans changement du statut', () => {
+  const config = { VERCEL_ENV: 'production' };
+  const load = testLoader({
+    '@/lib/linkedin-workflow': { linkedInMode: () => 'paused' },
+  }, { process: { env: config } });
+  const { deliveryLocks } = load('lib/delivery-locks.ts');
+  const { scheduledBlock } = load('lib/delivery-status.ts');
+  const row = publication('fb', 'scheduled');
+  for (const [channel, label] of [['website','WordPress'], ['facebook','Facebook'], ['brevo','Brevo'], ['linkedin','LinkedIn']]) {
+    assert.match(scheduledBlock({ ...row, channel }, deliveryLocks()), new RegExp(label));
+    for (const status of ['ready', 'draft', 'failed', 'published']) {
+      assert.equal(scheduledBlock({ ...row, channel, status }, deliveryLocks()), null);
+    }
+  }
+  config.ALLOW_FACEBOOK_PUBLISHING = 'true';
+  assert.equal(scheduledBlock(row, deliveryLocks()), null);
+  assert.equal(row.status, 'scheduled');
+  config.ALLOW_BREVO_PUBLISHING = 'true';
+  assert.match(scheduledBlock({ ...row, channel:'brevo' }, deliveryLocks()), /autorisation explicite/);
+  assert.equal(scheduledBlock({ ...row, channel:'brevo', brevo_send_approved_at: oldDate }, deliveryLocks()), null);
 });

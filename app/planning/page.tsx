@@ -1,3 +1,6 @@
+import { deliveryLocks } from "@/lib/delivery-locks";
+import { scheduledBlock } from "@/lib/delivery-status";
+import DeliveryWarning from "@/components/news/DeliveryWarning";
 import Link from "next/link";
 
 import PageBanner from "@/components/dashboard/PageBanner";
@@ -20,6 +23,7 @@ type PlanningPublication = {
   status: PublicationStatus;
   scheduled_at: string | null;
   published_at: string | null;
+  brevo_send_approved_at: string | null;
   news:
     | {
         title: string;
@@ -250,6 +254,7 @@ export default async function PlanningPage() {
         status,
         scheduled_at,
         published_at,
+        brevo_send_approved_at,
         news (
           title
         )
@@ -280,12 +285,14 @@ export default async function PlanningPage() {
         publication.status === "ready"
     );
 
+  const locks = deliveryLocks();
+  const blocked = publications.filter(row => scheduledBlock(row, locks));
   const scheduled =
     publications.filter(
       (publication) =>
         publication.status ===
           "scheduled" &&
-        Boolean(
+        !scheduledBlock(publication, locks) && Boolean(
           publication.scheduled_at
         )
     );
@@ -295,7 +302,7 @@ export default async function PlanningPage() {
       (publication) =>
         publication.status ===
           "scheduled" &&
-        !publication.scheduled_at
+        !publication.scheduled_at && !scheduledBlock(publication, locks)
     );
 
   const published =
@@ -404,6 +411,15 @@ export default async function PlanningPage() {
             tone="emerald"
           />
         </section>
+
+        {blocked.length > 0 && (
+          <PlanningSection
+            title="Diffusions bloquées"
+            description="Les dates restent enregistrées. Vérifie les échéances dépassées avant de lever un verrou."
+            publications={blocked}
+            tone="blocked"
+          />
+        )}
 
         {overdue.length > 0 ? (
           <PlanningSection
@@ -676,6 +692,7 @@ function PlanningSection({
   emptyMessage?: string;
   tone?:
     | "default"
+    | "blocked"
     | "warning"
     | "today"
     | "week"
@@ -693,6 +710,13 @@ function PlanningSection({
         "border-slate-300",
     },
 
+    blocked: {
+      section: "border-amber-300 bg-amber-50/60",
+      dot: "bg-amber-500",
+      eyebrow: "text-amber-800",
+      badge: "border-amber-300 text-amber-800",
+      dashed: "border-amber-200",
+    },
     warning: {
       section:
         "border-red-200 bg-red-50/70",
@@ -889,6 +913,7 @@ function PublicationRow({
   publication: PlanningPublication;
   compact?: boolean;
 }) {
+  const reason = scheduledBlock(publication, deliveryLocks());
   const newsTitle =
     getNewsTitle(
       publication.news
@@ -936,12 +961,12 @@ function PublicationRow({
             </span>
 
             <span
-              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusClasses(
+              className={`rounded-full px-2.5 py-1 text-xs font-semibold ${reason ? "bg-amber-100 text-amber-900" : statusClasses(
                 publication.status
               )}`}
             >
               {
-                statusLabels[
+                reason ? "Bloquée" : statusLabels[
                   publication.status
                 ]
               }
@@ -951,6 +976,7 @@ function PublicationRow({
           <h3 className="mt-2 font-semibold text-slate-900">
             {displayTitle}
           </h3>
+          <DeliveryWarning reason={reason} />
 
           {!isStandalone &&
           publication.channel !==

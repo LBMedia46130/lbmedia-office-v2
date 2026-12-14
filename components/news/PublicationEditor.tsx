@@ -1,4 +1,6 @@
 "use client";
+import { scheduledBlock, type DeliveryLocks } from "@/lib/delivery-status";
+import DeliveryWarning from "@/components/news/DeliveryWarning";
 import LinkedInHistoryPanel from "@/components/news/LinkedInHistoryPanel";
 import type { LinkedInHistory } from "@/lib/linkedin-contract";
 
@@ -18,6 +20,8 @@ import type {
 } from "@/lib/news";
 
 type PublicationEditorProps = {
+  locks: DeliveryLocks;
+  facebookManualBlock: string | null;
   publication: Publication;
   label: string;
   onPublicationSaved?: (publication: Publication) => void;
@@ -75,6 +79,8 @@ export default function PublicationEditor({
   publication,
   label,
   onPublicationSaved,
+  locks,
+  facebookManualBlock,
 }: PublicationEditorProps) {
   const router = useRouter();
   const [revision, setRevision] = useState(publication.linkedin_revision);
@@ -535,12 +541,13 @@ export default function PublicationEditor({
     setError(null);
 
     try {
-      await updatePublication(
+      const saved = await updatePublication(
         "scheduled",
         scheduledAt
       );
 
       setMessage(
+        scheduledBlock(saved, locks) ? "Date enregistrée. Diffusion automatique bloquée dans Office." :
         `${label} planifié pour le ${formatDateTime(
           scheduledAt
         )}.`
@@ -1567,6 +1574,7 @@ export default function PublicationEditor({
     );
   }
 
+  const reason = scheduledBlock({ channel, status, brevo_send_approved_at: brevoSendApprovedAt }, locks);
   const linkedInBlocked = channel === "linkedin" && (!linkedInHistory || linkedInHistory.blocked || linkedInHistory.mode === "paused" ||
     (linkedInHistory.mode === "transactional" && linkedInHistory.revision !== revision));
   const isBusy =
@@ -1634,9 +1642,9 @@ export default function PublicationEditor({
             </div>
           </div>
 
-          <StatusBadge
-            status={status}
-          />
+          {reason ? (
+            <span className="rounded-full bg-amber-100 px-3 py-1 text-sm font-bold text-amber-900">Bloquée</span>
+          ) : <StatusBadge status={status} />}
         </div>
       </div>
 
@@ -1645,7 +1653,10 @@ export default function PublicationEditor({
           refreshKey={historyRefresh} onHistory={setLinkedInHistory} onPublication={syncFields}
           onReload={() => { if (window.confirm("Recharger les données serveur ? Les modifications non enregistrées de cet éditeur seront remplacées.")) router.refresh(); }}
           disabled={isSaving || isPublishingLinkedIn || isChangingStatus} />}
-        {status === "ready" ? (
+        <DeliveryWarning reason={reason} />
+        {status === "ready" && channel === "facebook" && facebookManualBlock ? (
+          <StatusPanel tone="amber" title="Facebook · publication indisponible" description={facebookManualBlock} />
+        ) : status === "ready" ? (
           <StatusPanel
             tone="emerald"
             title="Contenu validé"
@@ -1653,7 +1664,8 @@ export default function PublicationEditor({
           />
         ) : null}
 
-        {status === "scheduled" ? (
+        {reason && scheduledAt && <p className="mb-4 text-sm text-slate-700">Date conservée · {formatDateTime(scheduledAt)}</p>}
+        {status === "scheduled" && !reason ? (
           <StatusPanel
             tone="cyan"
             title="Publication planifiée"
@@ -1673,7 +1685,7 @@ export default function PublicationEditor({
             <StatusPanel
               tone="emerald"
               title="Envoi Brevo autorisé"
-              description="Cette campagne a été transmise à Brevo pour envoi à l’heure prévue."
+              description="L’autorisation est enregistrée. Vérifie le statut de la campagne dans Brevo avant tout nouvel envoi."
             />
           ) : (
             <StatusPanel
@@ -1889,7 +1901,7 @@ export default function PublicationEditor({
                   onClick={
                     publishFacebook
                   }
-                  disabled={isBusy}
+                  disabled={isBusy || Boolean(facebookManualBlock)}
                   className="rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isPublishingFacebook

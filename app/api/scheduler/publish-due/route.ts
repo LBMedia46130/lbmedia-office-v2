@@ -1,3 +1,4 @@
+import { deliveryLocks } from "@/lib/delivery-locks";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { publishFacebook } from "@/lib/facebook-publishing";
@@ -28,40 +29,6 @@ type PublicationResult = {
   blocked?: boolean;
   message: string;
 };
-function wordpressPublishingIsAllowed() {
-  return (
-    process.env.ALLOW_WORDPRESS_PUBLISHING ===
-    "true"
-  );
-}
-function facebookPublishingIsAllowed() {
-  return (
-    process.env.ALLOW_FACEBOOK_PUBLISHING ===
-    "true"
-  );
-}
-function brevoPublishingIsAllowed() {
-  return (
-    process.env.ALLOW_BREVO_PUBLISHING ===
-    "true"
-  );
-}
-function channelPublishingIsAllowed(
-  channel: string
-) {
-  switch (channel) {
-    case "website":
-      return wordpressPublishingIsAllowed();
-    case "facebook":
-      return facebookPublishingIsAllowed();
-    case "brevo":
-      return brevoPublishingIsAllowed();
-    case "linkedin":
-      return true;
-    default:
-      return false;
-  }
-}
 function getBlockedMessage(
   channel: string
 ) {
@@ -562,6 +529,7 @@ async function handleScheduler(
       }
     );
   }
+  const locks = deliveryLocks();
   const publications =
     (data ??
       []) as ScheduledPublication[];
@@ -571,26 +539,21 @@ async function handleScheduler(
     const publication
     of publications
   ) {
-    if (publication.channel === "linkedin" && linkedInMode() === "paused") {
+    if (publication.channel === "linkedin" && locks.linkedin) {
       results.push({ id: publication.id, channel: "linkedin", success: false, blocked: true,
         message: "Parcours LinkedIn suspendu ; programmation conservée." });
       continue;
     }
-    if (
-      !channelPublishingIsAllowed(
-        publication.channel
-      )
-    ) {
+    if (locks[publication.channel] !== null) {
       results.push({
         id: publication.id,
         channel:
           publication.channel,
         success: false,
         blocked: true,
-        message:
-          getBlockedMessage(
-            publication.channel
-          ),
+        message: publication.channel === "facebook" && process.env.VERCEL_ENV !== "production"
+          ? locks.facebook ?? getBlockedMessage("facebook")
+          : getBlockedMessage(publication.channel),
       });
       continue;
     }

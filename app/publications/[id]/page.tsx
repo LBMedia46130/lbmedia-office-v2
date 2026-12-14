@@ -1,3 +1,5 @@
+import { deliveryLocks, facebookEnvironmentBlock } from "@/lib/delivery-locks";
+import { scheduledBlock } from "@/lib/delivery-status";
 import Link from "next/link";
 import {
   notFound,
@@ -70,6 +72,7 @@ export default async function PublicationPage({
     notFound();
   }
 
+  const locks = deliveryLocks();
   const publication =
     data as Publication;
 
@@ -94,14 +97,14 @@ export default async function PublicationPage({
   // chacun conservant son propre statut et ses actions.
   let linkedPublications: Pick<
     Publication,
-    "id" | "channel" | "status"
+    "id" | "channel" | "status" | "brevo_send_approved_at"
   >[] = [];
 
   if (publication.group_id) {
     const { data: linkedData, error: linkedError } =
       await supabaseAdmin
         .from("publications")
-        .select("id, channel, status")
+        .select("id, channel, status, brevo_send_approved_at")
         .eq("group_id", publication.group_id)
         .is("news_id", null);
 
@@ -113,7 +116,7 @@ export default async function PublicationPage({
 
     linkedPublications = (linkedData ?? []) as Pick<
       Publication,
-      "id" | "channel" | "status"
+      "id" | "channel" | "status" | "brevo_send_approved_at"
     >[];
   }
 
@@ -236,7 +239,7 @@ export default async function PublicationPage({
                         : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-slate-50"
                     }`}
                   >
-                    {channelLabels[item.channel]} · {statusLabels[item.status]}
+                    {channelLabels[item.channel]} · {scheduledBlock(item, locks) ? "Bloquée" : statusLabels[item.status]}
                     {isCurrent ? " (actuel)" : ""}
                   </Link>
                 );
@@ -250,6 +253,8 @@ export default async function PublicationPage({
 
         <div className="mt-8">
           <PublicationEditor
+            locks={locks}
+            facebookManualBlock={facebookEnvironmentBlock()}
             publication={
               publication
             }

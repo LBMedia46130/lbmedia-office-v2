@@ -1,4 +1,6 @@
 "use client";
+import { scheduledBlock, type DeliveryLocks } from "@/lib/delivery-status";
+
 
 import {
   useEffect,
@@ -16,6 +18,8 @@ import type {
 } from "@/lib/news";
 
 type DeclinationTabsProps = {
+  locks: DeliveryLocks;
+  facebookManualBlock: string | null;
   publications: Publication[];
 };
 
@@ -87,7 +91,7 @@ function latestPublication(first: Publication, second?: Publication) {
 }
 
 export default function DeclinationTabs({
-  publications,
+  publications, locks, facebookManualBlock,
 }: DeclinationTabsProps) {
   const searchParams =
     useSearchParams();
@@ -218,12 +222,14 @@ export default function DeclinationTabs({
 
                     <span className="mt-0.5 block text-xs font-medium opacity-70">
                       {
-                        channel.description
+                        publication && scheduledBlock(publication, locks) ? "Diffusion bloquée" : channel.description
                       }
                     </span>
                   </span>
 
-                  {publication ? (
+                  {publication && scheduledBlock(publication, locks) ? (
+                    <span className="h-2 w-2 rounded-full bg-amber-500" />
+                  ) : publication ? (
                     <StatusDot
                       status={
                         publication.status
@@ -241,6 +247,8 @@ export default function DeclinationTabs({
         {activePublication &&
         activeChannelConfig ? (
           <PublicationEditor
+            locks={locks}
+            facebookManualBlock={facebookManualBlock}
             key={
               activePublication.id
             }

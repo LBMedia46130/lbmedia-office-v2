@@ -1,3 +1,6 @@
+import { deliveryLocks } from "@/lib/delivery-locks";
+import { scheduledBlock } from "@/lib/delivery-status";
+import DeliveryWarning from "@/components/news/DeliveryWarning";
 import Link from "next/link";
 
 import PageBanner from "@/components/dashboard/PageBanner";
@@ -11,6 +14,7 @@ type StandalonePublication = {
   title: string | null;
   content: string;
   channel: string;
+  brevo_send_approved_at: string | null;
   status: string;
   created_at: string;
   scheduled_at: string | null;
@@ -24,7 +28,7 @@ export default async function NewsPage() {
   ] = await Promise.all([
     supabaseAdmin
       .from("news")
-      .select("*")
+      .select("*, publications(channel,status)")
       .order("created_at", {
         ascending: false,
       }),
@@ -36,6 +40,7 @@ export default async function NewsPage() {
         title,
         content,
         channel,
+        brevo_send_approved_at,
         status,
         created_at,
         scheduled_at,
@@ -59,8 +64,12 @@ export default async function NewsPage() {
     );
   }
 
-  const news =
-    newsResult.data ?? [];
+  const locks = deliveryLocks();
+  const news = (newsResult.data ?? []).map(item => {
+    const website = item.publications?.find((p: { channel: string }) => p.channel === "website");
+    const reason = website ? scheduledBlock(website, locks) : null;
+    return { ...item, reason, status: reason ? "blocked" : item.status };
+  });
 
   const posts =
     (postsResult.data ??
@@ -84,6 +93,7 @@ export default async function NewsPage() {
         item.status === "scheduled"
     ).length;
 
+  const blockedCount = news.filter(item => item.reason).length;
   const publishedCount =
     news.filter(
       (item) =>
@@ -118,6 +128,8 @@ export default async function NewsPage() {
               value={scheduledCount}
               tone="cyan"
             />
+
+            {blockedCount > 0 && <MiniCounter label="Bloquées" value={blockedCount} tone="amber" />}
 
             <MiniCounter
               label="Publiées"
@@ -308,6 +320,7 @@ function NewsCard({
     id: string;
     title: string;
     content: string | null;
+    reason: string | null;
     status: string;
     created_at: string;
   };
@@ -343,6 +356,7 @@ function NewsCard({
             </p>
           </div>
 
+          <DeliveryWarning reason={item.reason} />
           <h2 className="mt-3 text-lg font-bold text-slate-950 transition group-hover:text-blue-700">
             {item.title}
           </h2>
@@ -377,6 +391,7 @@ function PostCard({
       post.content
     );
 
+  const reason = scheduledBlock(post, deliveryLocks());
   const dateInfo =
     getPostDateInfo(post);
 
@@ -400,18 +415,19 @@ function PostCard({
 
             <StatusBadge
               status={
-                post.status
+                reason ? "blocked" : post.status
               }
             />
 
             <p className="text-xs font-medium text-slate-400">
-              {dateInfo.label}{" "}
+              {reason && post.scheduled_at ? "Date conservée" : dateInfo.label}{" "}
               {formatDateTime(
                 dateInfo.value
               )}
             </p>
           </div>
 
+          <DeliveryWarning reason={reason} />
           <h3 className="mt-3 text-lg font-bold text-slate-950 transition group-hover:text-violet-700">
             {displayTitle}
           </h3>
@@ -625,6 +641,7 @@ function StatusBadge({
     draft: "Brouillon",
     ready: "Prête",
     scheduled: "Planifiée",
+    blocked: "Bloquée",
     published: "Publiée",
     failed: "Échec",
   };
@@ -639,6 +656,7 @@ function StatusBadge({
     ready:
       "bg-amber-50 text-amber-700 ring-amber-200",
 
+    blocked: "bg-amber-100 text-amber-900 ring-amber-300",
     scheduled:
       "bg-cyan-50 text-cyan-700 ring-cyan-200",
 
@@ -666,6 +684,7 @@ function getStatusAccent(
   status: string
 ) {
   switch (status) {
+    case "blocked":
     case "ready":
       return {
         border:

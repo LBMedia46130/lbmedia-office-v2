@@ -1,3 +1,6 @@
+import { deliveryLocks } from "@/lib/delivery-locks";
+import { scheduledBlock } from "@/lib/delivery-status";
+import DeliveryWarning from "@/components/news/DeliveryWarning";
 import Link from "next/link";
 import type {
   PublicationChannel,
@@ -22,6 +25,7 @@ type DashboardPublication = {
   status: PublicationStatus;
   scheduled_at: string | null;
   published_at: string | null;
+  brevo_send_approved_at: string | null;
   news:
     | {
         title: string;
@@ -160,6 +164,7 @@ export default async function HomePage() {
         status,
         scheduled_at,
         published_at,
+        brevo_send_approved_at,
         news (
           title
         )
@@ -203,6 +208,8 @@ export default async function HomePage() {
         company,
       ])
     );
+  const locks = deliveryLocks();
+  const blocked = publications.filter(row => scheduledBlock(row, locks));
   const failed =
     publications.filter(
       (publication) =>
@@ -271,6 +278,7 @@ export default async function HomePage() {
         (publication) =>
           publication.status ===
             "scheduled" &&
+          !scheduledBlock(publication, locks) &&
           Boolean(
             publication.scheduled_at
           ) &&
@@ -301,6 +309,7 @@ export default async function HomePage() {
   const attentionCount =
     toPrepare.length +
     readyToSchedule.length +
+    blocked.length +
     failed.length +
     dueFollowUps.length;
   return (
@@ -402,6 +411,10 @@ export default async function HomePage() {
                   />
                 )
               )}
+              {blocked.map(publication => (
+                <PublicationAction key={publication.id} publication={publication}
+                  actionLabel="Bloquée" showDateTime />
+              ))}
               {failed.map(
                 (publication) => (
                   <PublicationAction
@@ -711,6 +724,7 @@ function PublicationAction({
           <h3 className="mt-2 font-semibold text-slate-950">
             {displayTitle}
           </h3>
+          <DeliveryWarning reason={scheduledBlock(publication, deliveryLocks())} />
           {!isStandalone &&
           publication.channel !==
             "website" ? (

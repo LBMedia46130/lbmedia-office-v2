@@ -1,3 +1,6 @@
+import { deliveryLocks, facebookEnvironmentBlock } from "@/lib/delivery-locks";
+import { scheduledBlock } from "@/lib/delivery-status";
+import DeliveryWarning from "@/components/news/DeliveryWarning";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -181,6 +184,9 @@ export default async function NewsPage({
         "website"
     );
 
+  const locks = deliveryLocks();
+  const blockedCount = declinations.filter(p => scheduledBlock(p, locks)).length;
+
   const readyCount =
     declinations.filter(
       (publication) =>
@@ -192,7 +198,7 @@ export default async function NewsPage({
     declinations.filter(
       (publication) =>
         publication.status ===
-        "scheduled"
+        "scheduled" && !scheduledBlock(publication, locks)
     ).length;
 
   const publishedCount =
@@ -241,6 +247,10 @@ export default async function NewsPage({
               className="border-cyan-200 bg-cyan-50 text-cyan-700"
             />
 
+            {blockedCount > 0 && (
+              <StatusSummary label="Bloquées" value={blockedCount} className="border-amber-300 bg-amber-50 text-amber-900" />
+            )}
+
             <StatusSummary
               label="Publiées"
               value={
@@ -268,6 +278,7 @@ export default async function NewsPage({
             </div>
           </div>
 
+          <DeliveryWarning reason={scheduledBlock(websitePublication, locks)} />
           <NewsEditor
             news={news}
             publications={
@@ -317,6 +328,8 @@ export default async function NewsPage({
 
             <div className="mt-6">
               <DeclinationTabs
+                locks={locks}
+                facebookManualBlock={facebookEnvironmentBlock()}
                 publications={
                   declinations
                 }
