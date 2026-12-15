@@ -1,3 +1,4 @@
+import { confirmations, type Fact } from "@/lib/dot-facts";
 import type { Dot } from "@/lib/dot";
 
 export const approaches = [
@@ -167,6 +168,7 @@ export const sections = {
 };
 export type Analysis = Record<keyof typeof sections, string>;
 export type Draft = {
+  confirmed?: Fact[];
   greeting?: string;
   orientation: Approach;
   instructions: string;
@@ -212,6 +214,7 @@ export function draft(v: unknown): Draft {
   return {
     orientation: d.orientation,
     greeting,
+    confirmed: confirmations(d.confirmed),
     recipient,
     subject,
     body: field(d.body, 10000),

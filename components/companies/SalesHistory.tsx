@@ -14,7 +14,7 @@ export default async function SalesHistory({
   const [stops, records] = await Promise.all([
     supabaseAdmin
       .from("prospection_stops")
-      .select("id,reason,addresses,person,created_at,subject")
+      .select("id,reason,addresses,person,created_at,subject,shared_notes")
       .eq("company_id", company)
       .order("created_at", { ascending: false }),
     supabaseAdmin

@@ -47,7 +47,7 @@ export const analysis = {
 export const script = [
   "Introduction — " + call.introduction,
   "Motif — " + call.motif,
-  "Questions\n" + call.questions.map((q) => "• " + q).join("\n"),
+  "Pistes de discussion facultatives\n" + call.questions.map((q) => "• " + q).join("\n"),
   "Proposition — " + call.proposition,
   "Conclusion — " + call.conclusion,
 ].join("\n\n");

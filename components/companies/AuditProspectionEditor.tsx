@@ -1,4 +1,6 @@
 "use client";
+import { commercialBody } from "@/lib/commercial-body";
+import Image from "next/image";
 
 import {
   useEffect,
@@ -44,7 +46,13 @@ function isValidEmail(
   );
 }
 
-export default function AuditProspectionEditor({
+export default function AuditProspectionEditor(props: AuditProspectionEditorProps) {
+  // Réinitialiser le brouillon uniquement lorsque la version reçue du serveur change.
+  const key = JSON.stringify([props.prospectionId, props.initialRecipientEmail, props.initialSubject, props.initialEmailContent]);
+  return <AuditDraftEditor key={key} {...props} />;
+}
+
+function AuditDraftEditor({
   prospectionId,
   initialRecipientEmail,
   initialSubject,
@@ -132,39 +140,6 @@ export default function AuditProspectionEditor({
       savedSubject,
       savedEmailContent,
     ]);
-
-  useEffect(() => {
-    setRecipientEmail(
-      initialRecipientEmail
-    );
-
-    setSubject(
-      initialSubject
-    );
-
-    setEmailContent(
-      initialEmailContent
-    );
-
-    setSavedRecipientEmail(
-      initialRecipientEmail
-    );
-
-    setSavedSubject(
-      initialSubject
-    );
-
-    setSavedEmailContent(
-      initialEmailContent
-    );
-
-    setMessage(null);
-    setError(null);
-  }, [
-    initialRecipientEmail,
-    initialSubject,
-    initialEmailContent,
-  ]);
 
   useEffect(() => {
     window.dispatchEvent(
@@ -558,14 +533,17 @@ export default function AuditProspectionEditor({
 
           <div className="px-6 py-6">
             <div className="whitespace-pre-wrap text-[15px] leading-7 text-slate-800">
-              {emailContent ||
+              {commercialBody(emailContent) ||
                 "Le contenu du message apparaîtra ici."}
             </div>
 
             <div className="mt-8">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
                 <div className="shrink-0 sm:pr-5">
-                  <img
+                  <Image
+                    unoptimized
+                    width={3000}
+                    height={1176}
                     src="/brand/lbmedia-logo.png"
                     alt="LBMedia"
                     className="h-auto w-[155px]"
@@ -606,7 +584,7 @@ export default function AuditProspectionEditor({
                     </a>
 
                     <div className="mt-1 text-[#4b5d70]">
-                      19 rue de l'Hôtel de Ville
+                      19 rue de l’Hôtel de Ville
                       <br />
                       46400 Saint-Céré
                     </div>

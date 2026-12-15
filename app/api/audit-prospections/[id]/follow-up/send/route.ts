@@ -1,3 +1,4 @@
+import {commercialBody} from "@/lib/commercial-body";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import {
   readFile,
@@ -436,7 +437,7 @@ export async function POST(
     const emailContent =
       typeof body?.emailContent ===
       "string"
-        ? body.emailContent.trim()
+        ? commercialBody(body.emailContent)
         : "";
     if (
       confirmedRecipientEmails.length ===

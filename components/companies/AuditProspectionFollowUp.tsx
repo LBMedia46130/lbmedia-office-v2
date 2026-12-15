@@ -1,4 +1,6 @@
 "use client";
+import {commercialBody} from "@/lib/commercial-body";
+
 
 import {
   useMemo,
@@ -930,6 +932,7 @@ export default function AuditProspectionFollowUp({
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
                   Envoi
                 </p>
+                <p className="mt-2 whitespace-pre-wrap text-sm">{commercialBody(generatedFollowUp.emailContent)}</p>
 
                 <p className="mt-2 text-sm leading-6 text-slate-600">
                   La signature

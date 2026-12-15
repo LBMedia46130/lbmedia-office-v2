@@ -16,6 +16,7 @@ alter table public.audit_prospections
 create table public.prospection_stops (
  id uuid primary key default gen_random_uuid(),
  company_id uuid not null, prospection_id uuid, contact_id uuid,
+ shared_notes jsonb not null default '[]',
  siren text, company_name text not null, city text,
  person text, addresses text[] not null default '{}', subject text,
  reason text not null check (reason in ('unknown','silent','refused','later','unavailable','unconfirmed','provider','other','company','address','person')),
@@ -90,6 +91,33 @@ begin
  return a.id;
 end $$;
 
+-- Une annotation ne modifie ni la portée ni l’état de l’opposition.
+create function public.note_shared_address(p_company uuid,p_stop uuid,p_address text,p_note text)
+returns boolean language plpgsql security invoker set search_path='' as $$
+begin
+ if length(btrim(coalesce(p_note,''))) not between 3 and 500 then raise exception 'invalid'; end if;
+ update public.prospection_stops set shared_notes=shared_notes||jsonb_build_array(
+  jsonb_build_object('at',clock_timestamp(),'address',lower(p_address),'note',btrim(p_note)))
+ where company_id=p_company and id=p_stop and lower(p_address)=any(addresses) and reason in ('person','address','unknown');
+ return found;
+end $$;
+revoke all on function public.note_shared_address(uuid,uuid,text,text) from public,anon,authenticated;
+grant execute on function public.note_shared_address(uuid,uuid,text,text) to service_role;
+
+-- Chaque adresse doit identifier un seul autre contact de la même entreprise.
+-- Si le contact opposé a disparu ou n’a pas d’adresse connue, le nom reste protecteur.
+create function public.distinct_namesake(p_company uuid,p_blocked uuid,p_name text,p_to text)
+returns boolean language sql stable security invoker set search_path='' as $$
+ select exists(select from public.company_contacts b where b.id=p_blocked and b.company_id=p_company
+   and cardinality(public.sales_addresses(b.email))>0)
+ and not exists(
+   select from unnest(public.sales_addresses(p_to)) a
+   where not (select count(*)=1 and bool_and(t.id<>p_blocked and lower(btrim(t.first_name||' '||t.last_name))=p_name)
+     from public.company_contacts t where t.company_id=p_company and a=any(public.sales_addresses(t.email))))
+$$;
+revoke all on function public.distinct_namesake(uuid,uuid,text,text) from public,anon,authenticated;
+grant execute on function public.distinct_namesake(uuid,uuid,text,text) to service_role;
+
 -- Même décision pour l'envoi initial, le renvoi et chaque relance. La liste entière est contrôlée.
 create function public.prospection_allowed(p_id uuid,p_to text)
 returns boolean language sql stable security invoker set search_path='' as $$
@@ -107,9 +135,9 @@ returns boolean language sql stable security invoker set search_path='' as $$
     or (s.reason in ('unknown','address','person') and s.addresses && public.sales_addresses(p_to))
     or (s.reason='person' and (
       exists(select from public.company_contacts t where
-       (t.id=s.contact_id or (t.company_id=c.id and s.company_id=c.id and lower(btrim(t.first_name||' '||t.last_name))=s.person))
+       (t.id=s.contact_id or (not public.distinct_namesake(c.id,s.contact_id,s.person,p_to) and t.company_id=c.id and s.company_id=c.id and lower(btrim(t.first_name||' '||t.last_name))=s.person))
        and public.sales_addresses(t.email) && public.sales_addresses(p_to))
-      or (s.company_id=c.id and s.person<>'' and (
+      or (s.company_id=c.id and s.person<>'' and not public.distinct_namesake(c.id,s.contact_id,s.person,p_to) and (
          lower(btrim(p.recipient_name))=s.person or
          (lower(btrim(concat_ws(' ',o.dot_payload#>>'{responsable,prenom}',o.dot_payload#>>'{responsable,nom}')))=s.person
           and public.sales_addresses(o.dot_payload->>'email') && public.sales_addresses(p_to))
@@ -127,7 +155,12 @@ returns boolean language sql stable security invoker set search_path='' as $$
  where (s.company_id=c.id or (s.siren ~ '^[0-9]{9}$' and s.siren=coalesce(nullif(c.siren,''),left(c.siret,9)))
        or (nullif(c.city,'') is not null and lower(c.name)=lower(s.company_name) and lower(c.city)=lower(s.city)))
  and (s.reason in ('unknown','company') or (s.reason='person' and
-  (s.person=lower(btrim(p_person)) or lower(btrim(t.first_name||' '||t.last_name))=lower(btrim(p_person))
+  (((s.person=lower(btrim(p_person)) or lower(btrim(t.first_name||' '||t.last_name))=lower(btrim(p_person)))
+   and not (t.id is not null and length(regexp_replace(p_phone,'[^0-9]','','g'))>=9 and
+     (select count(*)=1 and bool_and(x.id<>s.contact_id and lower(btrim(x.first_name||' '||x.last_name))=lower(btrim(p_person)))
+       from public.company_contacts x where x.company_id=c.id and
+        right(regexp_replace(p_phone,'[^0-9]','','g'),9) in
+         (right(regexp_replace(x.phone,'[^0-9]','','g'),9),right(regexp_replace(x.mobile,'[^0-9]','','g'),9)))))
    or (length(regexp_replace(p_phone,'[^0-9]','','g'))>=9 and right(regexp_replace(p_phone,'[^0-9]','','g'),9)
    in (right(regexp_replace(t.phone,'[^0-9]','','g'),9),right(regexp_replace(t.mobile,'[^0-9]','','g'),9))))))))
 $$;
@@ -173,7 +206,7 @@ begin
     update public.audit_prospections set updated_at=stamp,
       dot_pending=case when p_action='uncertain' then pending end,
       dot_attempts=coalesce(dot_attempts,'[]')||jsonb_build_array(
-        (pending-'token'-'html')||jsonb_build_object('result',p_action,'at',stamp,'error',p_data->>'error'))
+        (pending-'token'-'html'-'original')||jsonb_build_object('result',p_action,'at',stamp,'error',p_data->>'error'))
       where id=r.id;
     return stamp;
   end if;
@@ -199,7 +232,7 @@ begin
     initial := p_data->>'kind'='initial';
     select count(*)+1 into seq from public.audit_prospection_messages where audit_prospection_id=r.id and message_type=p_data->>'kind';
     if (initial and (r.status<>'draft' or r.sent_at is not null or seq<>1
-        or r.subject is distinct from (p_data->>'subject') or r.email_content is distinct from (p_data->>'body')))
+        or r.subject is distinct from (p_data->>'subject') or r.email_content is distinct from (p_data->>'original')))
       or (not initial and (r.status<>'follow_up' or r.sent_at is null or r.replied_at is not null
         or r.follow_up_at is null or r.follow_up_at>stamp))
       or seq is distinct from (p_data->>'sequence')::int then raise exception 'stale'; end if;

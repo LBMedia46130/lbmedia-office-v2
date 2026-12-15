@@ -22,13 +22,21 @@ export async function POST(
     (input.stop && input.record)
   )
     return new Response(null, { status: 400 });
-  const { data, error } = await supabaseAdmin.rpc("qualify_prospection_stop", {
-    p_company: id,
-    p_record: input.record ?? null,
-    p_stop: input.stop ?? null,
-    p_reason: input.reason,
-    p_target: input.target,
-  });
+  const { data, error } =
+    input.reason === "shared" && typeof input.note === "string" && input.stop
+      ? await supabaseAdmin.rpc("note_shared_address", {
+          p_company: id,
+          p_stop: input.stop,
+          p_address: input.target,
+          p_note: input.note,
+        })
+      : await supabaseAdmin.rpc("qualify_prospection_stop", {
+          p_company: id,
+          p_record: input.record ?? null,
+          p_stop: input.stop ?? null,
+          p_reason: input.reason,
+          p_target: input.target,
+        });
   if (error || !data) return new Response(null, { status: 409 });
   revalidatePath("/companies/" + id, "layout");
   revalidatePath("/companies/prospection");

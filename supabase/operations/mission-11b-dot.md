@@ -58,6 +58,24 @@ Pour revenir en arrière, suspendre les écritures Dot et contrôler les réserv
 - Après build local, indiquer le dossier de test contenant Playwright via `LBMEDIA_TEST_TOOLS`. Lancer séparément `node supabase/tests/dot-ui.mjs` et `node supabase/tests/delivery-ui.mjs`. Les captures facultatives vont dans `DOT_SCREEN`. Les simulations de rédaction et de transport vérifient le parcours sans évaluer la qualité d’une réponse réelle ou la délivrabilité.
 - Avant 11C, revoir le ton des simulations et la règle d’arrêt. Réserver la validation visuelle définitive à la livraison 2.7.4.0. Prévoir séparément une vérification autorisée de la génération et du transport sur des destinataires de test.
 
+## 11B quater — contrôles et livraison
+
+Sur chaque opportunité, Laurent coche les faits personnellement vérifiés avant rédaction. Ces choix accompagnent le brouillon et sa version précédente. Une modification invalide l’analyse affichée. Les événements sensibles restent soumis aux contrôles de formulation à la génération, à la copie dans Office et à l’envoi Dot. Ces filtres ne vérifient pas la réalité des faits. Relire les éléments factuels, le destinataire et la portée des confirmations avant de solliciter un prospect.
+
+La composition commerciale ajoute la mention d’opposition au corps, avant la signature. Vérifier la prévisualisation et les versions texte et HTML pour un premier message et une relance des deux parcours. Les signatures des autres échanges restent inchangées. En cas de demande par réponse, enregistrer l’opposition dans le suivi. Aucune lecture automatique de la boîte de réception.
+
+Une adresse ou un numéro identifiant un seul autre contact de la même entreprise permet de distinguer des homonymes. Une boîte partagée reste bloquée. « Documenter une adresse partagée » ajoute une note datée dans prospection_stops.shared_notes. Cette opération ne retire aucune opposition. Contrôler les droits de note_shared_address et distinct_namesake comme ceux des autres fonctions serveur.
+
+Pour rejouer les six réponses sans IA, renseigner DOT_TER avec le fichier local 11b-ter-reponses.json et DOT_FIXTURE avec le lot 1.1 correspondant. Exécuter les tests indiqués plus haut sur base isolée. Aucun identifiant réel d’envoi n’est nécessaire.
+
+### Ordre de livraison après accord de Laurent
+
+1. Vérifier l’état de main, le diff de la branche et l’historique des migrations réelles. En cas de divergence, réconcilier en branche puis refaire les tests avant tout changement. Ne pas rejouer 11A si elle est déjà appliquée.
+2. Vérifier la sauvegarde restaurable, le nombre de démarches arrêtées et les réservations. Suspendre les envois commerciaux pendant la bascule. Si une ancienne variante de 11B a déjà été appliquée, préparer une migration différentielle au lieu de rejouer le fichier.
+3. Après autorisation, appliquer une seule fois la migration 11B révisée avant le code. Vérifier les origines, les arrêts non qualifiés, les droits RPC et la RLS. En cas d’écart, suspendre la bascule.
+4. Après validation de la version cible, aligner la version affichée et le manifeste, refaire le build et livrer la révision validée. Contrôler les deux parcours sans envoi et sans créer de prospect de test en production.
+5. Si un retour est nécessaire, préserver les registres et historiques. Ne pas réactiver une version qui ignorerait les oppositions. Maintenir les envois suspendus jusqu’au contrôle des réservations et des protections.
+
 ## Fichiers créés
 
 - `app/api/companies/[id]/dot/[opportunityId]/route.ts`

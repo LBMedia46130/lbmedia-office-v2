@@ -57,6 +57,11 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
       },
       "@/lib/audit-prospection-pdfs": {},
       "@/lib/audit-prospection-messages": {
+        getLatestAuditProspectionMessage: async () => null,
+        createFollowUpAuditProspectionMessage: async (data) => {
+          archive.push(data);
+          return { sequence_number: 1 };
+        },
         createInitialAuditProspectionMessage: async (data) =>
           archive.push(data),
       },
@@ -92,14 +97,33 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
   assert.equal(mail.length, 0);
   permitted = true;
   assert.equal((await send()).status, 200);
+  assert.ok(mail[0].text.includes(optOut) && mail[0].html.includes(optOut));
   assert.equal(archive[0].htmlContent, mail[0].html);
   assert.equal(mail[0].headers["X-LBMedia-Audit-ID"], "audit");
   assert.equal((await send()).status, 409);
+  p.status = "follow_up";
+  p.follow_up_at = "2020-01-01T10:00:00Z";
+  const follow = load("app/api/audit-prospections/[id]/follow-up/send/route.ts");
+  const reply = await follow.POST(
+    new Request("http://localhost", {
+      method: "POST",
+      body: JSON.stringify({
+        subject: "Suivi",
+        confirmedRecipientEmail: p.recipient_email,
+        emailContent: "Bonjour, un échange ?\n\n" + optOut,
+      }),
+    }),
+    { params: Promise.resolve({ id: p.id }) },
+  );
+  assert.equal(reply.status, 200);
+  assert.equal(mail[1].text.split(optOut).length, 2);
+  assert.equal(mail[1].html.split(optOut).length, 2);
+  assert.equal(archive[1].emailContent, commercialBody("Bonjour, un échange ?"));
   p.status = "ready";
   p.website_audit_id = null;
   p.sent_at = null;
   assert.equal((await send()).status, 409);
-  assert.equal(mail.length, 1);
+  assert.equal(mail.length, 2);
 });
 const shared = testLoader()("lib/dot-prospection.ts");
 const { orientation, approaches, publicCopyAllowed } = shared;
@@ -246,7 +270,7 @@ test("Périmètre du contexte et diagnostic du domaine uniquement", async () => 
   const enabled = penelopeMessages(c, { ...work(c), useAudit: true }, "email");
   assert.ok(enabled.at(-1).content.includes("Diagnostic daté"));
   assert.ok(!enabled[0].content.includes(hostile.motif));
-  assert.ok(enabled.at(-1).content.includes(hostile.motif));
+  assert.ok(!enabled.at(-1).content.includes(hostile.motif));
   for (const v of [hostile.telephone, hostile.email, "/secret"].filter(Boolean))
     assert.ok(!JSON.stringify(enabled).includes(v));
 });
@@ -446,7 +470,10 @@ test(
     }
     assert.equal((await run(0, "call")).code, 403);
     user = "allowed";
-    const w = items.map((d) => work(context(d)));
+    const w = items.map((d, i) => ({
+      ...work(context(d)),
+      confirmed: confirmed[i],
+    }));
     assert.equal((await run(0, "call", { work: w[0] })).code, 502);
     response = call;
     assert.equal((await run(0, "call", { work: w[0] })).result.call, script);
@@ -534,7 +561,7 @@ test(
     const saved = await loadData(id, ops[1]);
     assert.equal(saved.messages[0].html_content, mail[0].html);
     assert.equal(saved.messages[0].subject, "Objet corrigé");
-    assert.equal(saved.messages[0].email_content, w[1].body);
+    assert.equal(saved.messages[0].email_content, commercialBody(w[1].body));
     assert.equal((await run(1, "send", send)).code, 409);
     await run(1, "track", { status: "follow_up", followUpAt: "2039-01-01" });
     assert.equal((await run(1, "follow")).code, 409);
@@ -549,6 +576,8 @@ test(
       (await run(1, "sendFollow", { ...send, ...follow })).code,
       200,
     );
+    for (const sent of mail)
+      assert.ok(sent.text.includes(optOut) && sent.html.includes(optOut));
     assert.equal(mail[1].inReplyTo, "message-1");
     assert.equal((await loadData(id, ops[1])).messages.length, 2);
     await run(1, "track", { status: "stopped" });
@@ -641,6 +670,43 @@ test(
     await stop("person", contact.id, alice.id);
     assert.equal(await phone("Alice Exemple"), false);
     assert.equal(await phone("Bob Exemple"), true);
+    await query(
+      "insert into company_contacts(company_id,first_name,last_name,email) values ($1,'Alice','Exemple','distinct@example.invalid'),($1,'Bob','Dupont','alice@example.invalid')",
+      [company.id],
+    );
+    await query(
+      "update company_contacts set phone='0500000022' where company_id=$1 and email='distinct@example.invalid'",
+      [company.id],
+    );
+    assert.equal(
+      (
+        await query(
+          "select sales_call_allowed($1,'Alice Exemple','05 00 00 00 22') ok",
+          [company.id],
+        )
+      )[0].ok,
+      true,
+    );
+    assert.equal(await phone("Alice Exemple"), false);
+    const twin = await newAudit("distinct@example.invalid");
+    await query(
+      "update audit_prospections set recipient_name='Alice Exemple' where id=$1",
+      [twin.id],
+    );
+    assert.equal(await can(twin), true);
+    const shared = await newAudit("alice@example.invalid");
+    assert.equal(await can(shared), false);
+    const [note] = await query(
+      "select note_shared_address(company_id,id,'alice@example.invalid','Boîte de deux collègues') ok from prospection_stops where contact_id=$1",
+      [contact.id],
+    );
+    assert.ok(note.ok);
+    assert.equal(await can(shared), false);
+    await query(
+      "insert into company_contacts(company_id,first_name,last_name,email) values ($1,'Alice','Exemple','distinct@example.invalid')",
+      [company.id],
+    );
+    assert.equal(await can(twin), false);
     assert.equal(await can(bob), true);
     assert.equal(await can(both), false);
     await query(
@@ -751,7 +817,7 @@ test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent",
   assert.ok(
     validateGenerated(
       c,
-      { ...w, greeting: "Madame Dupont" },
+      { ...w, confirmed: ["opening"], greeting: "Madame Dupont" },
       "email",
       JSON.stringify(emails[1]),
     ).body.startsWith("Bonjour Madame Dupont,"),
@@ -805,3 +871,51 @@ test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent",
     ),
   );
 });
+const { commercialBody, optOut } = testLoader()("lib/commercial-body.ts");
+const confirmed = [
+  ["reprise"],
+  ["opening"],
+  ["move", "address", "tea", "opening"],
+];
+test("Mention unique après retouche et composition répétée", () => {
+  const copy = "Bonjour,\n\nPouvons-nous en parler ?";
+  assert.equal(
+    commercialBody(copy + "\n\n" + optOut + "\n" + optOut),
+    copy + "\n\n" + optOut,
+  );
+  assert.equal(commercialBody(commercialBody(copy)), copy + "\n\n" + optOut);
+});
+test(
+  "Relecture des six réponses réelles 11B ter sans réseau",
+  { skip: !process.env.DOT_TER },
+  () => {
+    const results = JSON.parse(fs.readFileSync(process.env.DOT_TER, "utf8"));
+    assert.equal(results.length, 6);
+    const { validateGenerated, penelopeMessages } = testLoader({
+      openai: class {},
+    })("lib/dot-penelope.ts");
+    for (let i = 0; i < 3; i++) {
+      const c = context(items[i]),
+        d = work(c);
+      const [a, b] = results.slice(2 * i, 2 * i + 2);
+      assert.equal(a.company, c.company);
+      d.analysis = validateGenerated(c, d, "analysis", a.raw).analysis;
+      assert.ok(d.analysis.verification);
+      assert.throws(
+        () => validateGenerated(c, d, b.task, b.raw),
+        /unconfirmed/,
+      );
+      const input = penelopeMessages(c, d, b.task);
+      assert.ok(!input.at(-1).content.includes(c.dot.motif));
+      d.confirmed = confirmed[i];
+      const checked = validateGenerated(c, d, b.task, b.raw);
+      if (i === 0)
+        assert.match(checked.call, /Pistes de discussion facultatives/);
+      else {
+        const message = commercialBody(JSON.parse(b.raw).body);
+        assert.equal(message, commercialBody(checked.body));
+        assert.equal(message.split("ne souhaitez plus").length, 2);
+      }
+    }
+  },
+);

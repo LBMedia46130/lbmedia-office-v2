@@ -1,3 +1,5 @@
+import { commercialBody } from "@/lib/commercial-body";
+import { consistentFacts } from "@/lib/dot-facts";
 import { officeUser } from "@/lib/office-sales-user";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import { revalidatePath } from "next/cache";
@@ -172,16 +174,18 @@ export async function POST(request: Request, { params }: Params) {
         });
       return Response.json({ success: true, result });
     } catch (e) {
-      return (
-        unavailableOpenAIModel(
-          e,
-          follow ? openAIModels.followUp : openAIModels.editorial,
-        ) ??
-        failure(
-          "Pénélope n’a pas pu proposer un contenu conforme. Votre brouillon reste intact.",
-          502,
-        )
-      );
+      return e instanceof Error && e.message === "unconfirmed"
+        ? failure(
+            "Un fait non confirmé a été écarté. Vérifiez vos confirmations ou demandez une autre formulation.",
+          )
+        : (unavailableOpenAIModel(
+            e,
+            follow ? openAIModels.followUp : openAIModels.editorial,
+          ) ??
+            failure(
+              "Pénélope n’a pas pu proposer un contenu conforme. Votre brouillon reste intact.",
+              502,
+            ));
     }
   }
   if (!["send", "sendFollow"].includes(action) || !row || !active)
@@ -223,6 +227,7 @@ export async function POST(request: Request, { params }: Params) {
     if (
       /[\r\n]/.test(subject) ||
       !publicCopyAllowed(subject + " " + email, context.presence) ||
+      !consistentFacts(subject + " " + email, work) ||
       !followsBrief(subject + " " + email, work)
     )
       throw Error();
@@ -231,6 +236,9 @@ export async function POST(request: Request, { params }: Params) {
       "Vérifiez l’objet et le message. Respectez les canaux choisis et retirez les sources, les prix et les affirmations non vérifiées.",
     );
   }
+  const original = email;
+  email = commercialBody(original);
+  if (!email) return failure("Message vide.");
   const html = buildHtmlContent(email);
   const token = randomUUID();
   let revision;
@@ -239,6 +247,7 @@ export async function POST(request: Request, { params }: Params) {
       token,
       recipient,
       subject,
+      original,
       body: email,
       html,
       kind: follow ? "follow_up" : "initial",

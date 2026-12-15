@@ -1,4 +1,6 @@
 "use client";
+import { facts, factKeys, consistentFacts } from "@/lib/dot-facts";
+import { commercialBody } from "@/lib/commercial-body";
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -181,6 +183,7 @@ export default function DotProspection({
     addresses.includes(work.recipient) &&
     work.subject.trim() &&
     work.body.trim() &&
+    consistentFacts(work.subject + " " + work.body, work) &&
     !uncertain;
   return (
     <fieldset disabled={!!busy} className="min-w-0 space-y-4">
@@ -219,6 +222,34 @@ export default function DotProspection({
                 onChange={(e) => change({ instructions: e.target.value })}
               />
             </label>
+            <details className="text-sm">
+              <summary className="cursor-pointer font-semibold text-blue-700">
+                Faits que je confirme personnellement (
+                {work.confirmed?.length || 0})
+              </summary>
+              <p className="my-2">
+                Cochez uniquement ce que vous avez vérifié pour cette
+                entreprise. Les autres événements seront écartés. Actualisez
+                l’analyse après une modification.
+              </p>
+              {factKeys.map((k) => (
+                <label className="flex items-center gap-2 py-1" key={k}>
+                  <input
+                    type="checkbox"
+                    checked={work.confirmed?.includes(k) ?? false}
+                    onChange={(e) =>
+                      change({
+                        confirmed: e.target.checked
+                          ? [...(work.confirmed || []), k]
+                          : (work.confirmed || []).filter((f) => f !== k),
+                        analysis: null,
+                      })
+                    }
+                  />
+                  {facts[k]}
+                </label>
+              ))}
+            </details>
             {audit && (
               <label className="flex items-center gap-2 text-sm">
                 <input
@@ -320,7 +351,9 @@ export default function DotProspection({
             </label>
             <button
               className={secondary}
-              disabled={!work.call || !callAllowed}
+              disabled={
+                !work.call || !callAllowed || !consistentFacts(work.call, work)
+              }
               onClick={() => copy(work.call)}
             >
               Copier la trame
@@ -397,6 +430,14 @@ export default function DotProspection({
                 onChange={(e) => change({ body: e.target.value })}
               />
             </label>
+            {work.body && (
+              <div className="rounded-xl bg-slate-50 p-3 text-sm">
+                <strong>Aperçu avant signature</strong>
+                <p className="mt-2 whitespace-pre-wrap">
+                  {commercialBody(work.body)}
+                </p>
+              </div>
+            )}
             <details className="text-sm text-slate-600">
               <summary className="cursor-pointer">
                 Signature LBMedia ajoutée à l’envoi · Aucun PDF
@@ -405,8 +446,10 @@ export default function DotProspection({
             </details>
             <button
               className={secondary}
-              disabled={!work.body}
-              onClick={() => copy(work.body + "\n\n" + signature)}
+              disabled={!work.body || !consistentFacts(work.body, work)}
+              onClick={() =>
+                copy(commercialBody(work.body) + "\n\n" + signature)
+              }
             >
               Copier le message
             </button>
@@ -468,6 +511,17 @@ export default function DotProspection({
           )}
         </section>
       )}
+      {!archived &&
+        tab !== "analysis" &&
+        !consistentFacts(
+          tab === "call" ? work.call : work.subject + " " + work.body,
+          work,
+        ) && (
+          <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm">
+            Vérifiez les faits dans « Faits que je confirme personnellement » ou
+            retirez les événements non confirmés.
+          </p>
+        )}
       {notice && (
         <p
           role="status"

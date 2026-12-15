@@ -1,3 +1,4 @@
+import {commercialBody} from "@/lib/commercial-body";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import {SIGNATURE_LOGO_CID,isValidEmail,buildHtmlContent,getTextSignature,exchangeConfig,exchangeTransport,signatureLogo} from "@/lib/prospection-exchange";
 import {
@@ -375,10 +376,11 @@ export async function POST(
       prospection
         .subject
         ?.trim();
-    const emailContent =
+    const originalContent =
       prospection
         .email_content
         ?.trim();
+    const emailContent=commercialBody(originalContent??"");
     const storedAttachmentUrl =
       prospection
         .attachment_url
@@ -546,7 +548,7 @@ export async function POST(
         subject ||
       securityCheck.email_content
         ?.trim() !==
-        emailContent
+        originalContent
     ) {
       return NextResponse.json(
         {

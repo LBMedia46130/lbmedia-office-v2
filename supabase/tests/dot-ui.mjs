@@ -61,25 +61,33 @@ const adapter = http.createServer(async (req, res) => {
   }
   if (
     req.method === "POST" &&
-    ["sales_call_allowed", "qualify_prospection_stop"].includes(table)
+    [
+      "sales_call_allowed",
+      "qualify_prospection_stop",
+      "note_shared_address",
+    ].includes(table)
   ) {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const p = JSON.parse(raw);
     const answer =
-      table === "sales_call_allowed"
-        ? await db.query("select sales_call_allowed($1,$2,$3) d", [
+      table === "note_shared_address"
+        ? await db.query("select note_shared_address($1,$2,$3,$4) d", [
             p.p_company,
-            p.p_person,
-            p.p_phone,
-          ])
-        : await db.query("select qualify_prospection_stop($1,$2,$3,$4,$5) d", [
-            p.p_company,
-            p.p_record,
-            p.p_reason,
-            p.p_target,
             p.p_stop,
-          ]);
+            p.p_address,
+            p.p_note,
+          ])
+        : table === "sales_call_allowed"
+          ? await db.query("select sales_call_allowed($1,$2,$3) d", [
+              p.p_company,
+              p.p_person,
+              p.p_phone,
+            ])
+          : await db.query(
+              "select qualify_prospection_stop($1,$2,$3,$4,$5) d",
+              [p.p_company, p.p_record, p.p_reason, p.p_target, p.p_stop],
+            );
     return send(answer.rows[0].d);
   }
   if (table === "prospection_stops")
@@ -357,6 +365,11 @@ try {
     await page.getByLabel("Approche commerciale").inputValue(),
     "Communication Web et Radio",
   );
+  await page
+    .getByText(/Faits que je confirme personnellement/)
+    .first()
+    .click();
+  await page.getByLabel("Reprise de l’établissement").check();
   await button("Préparer la trame d’appel").click();
   await page.waitForFunction(
     () =>
@@ -411,7 +424,15 @@ try {
     await page.getByLabel("Objet", { exact: true }).inputValue(),
     "Montrer les créations de Mode Créa",
   );
+
+  assert.equal(await button("Envoyer l’e-mail").isEnabled(), false);
+  await page
+    .getByText(/Faits que je confirme personnellement/)
+    .first()
+    .click();
+  await page.getByLabel("Ouverture de l’établissement").check();
   assert.equal(await button("Envoyer l’e-mail").isEnabled(), true);
+  await page.getByText(/Si vous ne souhaitez plus recevoir/).waitFor();
   await snap("courriel");
   await button("Envoyer l’e-mail").click();
   await page.getByText("Essai intercepté sans SMTP.").waitFor();
@@ -422,9 +443,25 @@ try {
   await page
     .getByText("Enregistrer une opposition indépendante d’un envoi")
     .click();
+  await page.getByLabel("Motif de l’arrêt").selectOption("address");
+  await page
+    .getByLabel("Personne ou adresse concernée")
+    .selectOption(items[1].email);
+  await button("Enregistrer l’opposition").click();
+  await page.getByText("Documenter une adresse partagée").click();
+  await page
+    .getByLabel("Justification du partage")
+    .fill("Accueil et direction");
+  await button("Ajouter la note sans lever le blocage").click();
+  await page.getByText(/Boîte partagée ·/).waitFor();
   await page.getByLabel("Motif de l’arrêt").selectOption("company");
   await button("Enregistrer l’opposition").click();
   await page.getByText(/Avant tout contact/).waitFor();
+  await page
+    .getByText(/Opposition de toute l’entreprise/)
+    .filter({ visible: true })
+    .first()
+    .waitFor();
   await snap("opposition");
   await button("Trame d’appel").click();
   assert.equal(await button("Préparer la trame d’appel").isEnabled(), false);

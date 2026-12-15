@@ -21,6 +21,7 @@ type Stop = {
   created_at: string;
   addresses: string[];
   person: string | null;
+  shared_notes: { at: string; address: string; note: string }[];
   subject: string | null;
 };
 type Props = {
@@ -40,6 +41,86 @@ function day(value: string) {
   return new Date(value).toLocaleDateString("fr-FR", {
     timeZone: "Europe/Paris",
   });
+}
+function SharedAddress({ stop, company }: { stop: Stop; company: string }) {
+  const router = useRouter();
+  const [message, setMessage] = useState("");
+  const lock = useRef(false);
+  if (
+    !stop.addresses.length ||
+    !["unknown", "person", "address"].includes(stop.reason)
+  )
+    return null;
+  return (
+    <>
+      {stop.shared_notes?.map((n, i) => (
+        <p key={i}>
+          {day(n.at)} · Boîte partagée · {n.address} — {n.note}
+        </p>
+      ))}
+      <details>
+        <summary className="cursor-pointer text-blue-700">
+          Documenter une adresse partagée
+        </summary>
+        <form
+          className="space-y-2 py-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (lock.current) return;
+            lock.current = true;
+            const form = e.currentTarget;
+            const fields = new FormData(form);
+            try {
+              const r = await fetch(
+                "/api/companies/" + company + "/prospection-stop",
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    stop: stop.id,
+                    reason: "shared",
+                    target: fields.get("address"),
+                    note: fields.get("note"),
+                  }),
+                },
+              );
+              if (!r.ok) throw Error();
+              form.reset();
+              setMessage("Note enregistrée. Blocage conservé.");
+              router.refresh();
+            } catch {
+              setMessage("Note non enregistrée. Vérifiez la fiche.");
+            } finally {
+              lock.current = false;
+            }
+          }}
+        >
+          <select
+            aria-label="Adresse partagée"
+            className="max-w-full rounded-lg border p-2"
+            name="address"
+          >
+            {stop.addresses.map((a) => (
+              <option key={a}>{a}</option>
+            ))}
+          </select>
+          <textarea
+            name="note"
+            aria-label="Justification du partage"
+            className="block w-full rounded-lg border p-2"
+            required
+            minLength={3}
+            maxLength={500}
+            placeholder="Précisez qui utilise cette boîte et ce que vous avez vérifié."
+          />
+          <button className="rounded-lg bg-blue-700 px-3 py-2 text-white">
+            Ajouter la note sans lever le blocage
+          </button>
+          <p role="status">{message}</p>
+        </form>
+      </details>
+    </>
+  );
 }
 function Decision({
   data,
@@ -194,6 +275,7 @@ export default function SalesStops(data: Props) {
             {day(s.created_at)} · {reasons[s.reason]}
           </strong>{" "}
           {s.person || s.addresses.join(", ")} {s.subject && " · " + s.subject}
+          <SharedAddress stop={s} company={data.company} />
           {s.reason === "unknown" && <Decision data={data} stop={s} />}
         </div>
       ))}
