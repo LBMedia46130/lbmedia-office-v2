@@ -6,11 +6,11 @@ Sur la fiche entreprise, choisir « Préparer une prospection avec Pénélope »
 
 L’analyse sépare les faits, les informations rapportées et les hypothèses. Une présence de site inconnue appelle une vérification. Seule une absence confirmée permet de présenter le site comme inexistant. Les règles de rédaction, la validation des champs et les filtres de formulation complètent la relecture humaine.
 
-Sans e-mail, la trame d’appel s’ouvre en premier. Copier ou enregistrer le contenu avant de changer de contexte. Une version précédente est restaurable. La génération laisse le contenu à l’écran jusqu’à l’enregistrement explicite. Après envoi, consulter le message archivé et gérer la relance depuis la même page.
+Sans e-mail, la trame d’appel s’ouvre en premier. Copier ou enregistrer le contenu avant de changer de contexte. Une version précédente est restaurable. La génération laisse le contenu à l’écran. Un clic sur « Envoyer l’e-mail » enregistre automatiquement le brouillon modifié avant la demande d’envoi. Le bouton d’enregistrement manuel permet de le reprendre plus tard. Après envoi, consulter le message archivé et gérer la relance depuis la même page.
 
 ## Architecture et accès
 
-Les fiches, contacts, opportunités de 11A, audits et diagnostics alimentent le contexte côté serveur. Les liens sources restent consultables par Laurent. La génération utilise les titres, sans télécharger les pages. Le modèle reçoit des données séparées des consignes, avec masquage des numéros français et adresses électroniques dans le contexte. Éviter les renseignements sensibles dans les instructions libres.
+Les fiches, contacts, opportunités de 11A, audits et diagnostics alimentent le contexte côté serveur. Les liens sources restent consultables par Laurent. Les titres et liens des sources restent dans Office. Le modèle reçoit des données séparées des consignes, avec masquage des numéros français et adresses électroniques dans le contexte. Éviter les renseignements sensibles dans les instructions libres.
 
 Les modèles sont ceux de `openAIModels.editorial` et `openAIModels.followUp`. La signature et le transport Exchange OVH sont partagés avec la prospection après audit. Aucune pièce commerciale automatique. Le logo de signature est intégré au message. La relance réutilise le suivi existant. Une échéance est un rappel, sans déclencheur d’envoi. Aucun changement de l’ordonnanceur, des callbacks, de Storage, de Brevo ou des protections Vercel.
 
@@ -33,7 +33,17 @@ La vérification du catalogue Supabase en lecture seule a montré un audit oblig
 
 ## Envoi et reprise
 
-Le destinataire unique doit appartenir à la fiche, aux contacts ou à l’opportunité et être confirmé. Le nouveau parcours bloque une fiche inactive et, par précaution, un statut `stopped` sur la même entreprise ou la même adresse dans l’historique. Aucun registre distinct d’oppositions n’a été identifié dans le périmètre examiné. Valider cette portée métier avant utilisation réelle.
+Le destinataire unique doit appartenir à la fiche, aux contacts ou à l’opportunité. En présence de plusieurs adresses ou si les coordonnées changent, l’interface exige une vérification supplémentaire. Les actions liées aux audits avec leurs pièces jointes conservent leurs contrôles dédiés.
+
+### Complément 11B bis
+
+La migration 11B inédite intègre le registre prospection_stops, protégé par RLS et réservé au service serveur. Aucun script supplémentaire à appliquer sur la production 2.7.3.0. Si la migration initiale a déjà été essayée dans une base jetable, repartir d’une base de recette vide. Le déclencheur preserve_prospection_stop et la reprise initiale protègent les arrêts non qualifiés. Contrôler leur nombre et les droits des fonctions avant livraison. La fonction qualify_prospection_stop rattache la décision à son historique. Aucun mécanisme de levée automatique.
+
+Sur la fiche, ouvrir « Suivi commercial », choisir la démarche, puis le motif. Une qualification commerciale clôt uniquement cette démarche. Une opposition explicite s’applique à la personne identifiée, à l’adresse ou à l’entreprise. Les oppositions sans envoi préalable sont également possibles. Une opposition ne doit être saisie qu’après vérification de sa portée. Une correction après erreur nécessite une intervention autorisée. Les contrôles prospection_allowed et sales_call_allowed couvrent respectivement les adresses de l’envoi et les trames d’appel. Chaque contrôle exploite les identifiants disponibles. Les homonymes, coordonnées communes et entreprises sans identifiant nécessitent une vigilance humaine. Aucun appel n’est composé par Office.
+
+La suggestion associe le Web et la radio pour les commerces de proximité du Lot. Hors Lot, elle privilégie le Web sauf signal radio explicite. Une actualité, un audit du domaine favorable (score global à partir de 80, SEO et visibilité locale à partir de 75) et l’absence de besoin Web relevé permettent une suggestion radio seule. Ces seuils sont des repères éditoriaux internes, sans estimation de vente. Laurent peut modifier le choix. L’adresse de courriel, le téléphone et les liens ne sont pas nécessaires au modèle. Une salutation nominative n’est ajoutée qu’après indication explicite.
+
+Pour vérifier les six requêtes sans frais, utiliser DOT_FIXTURE et lancer `node scripts/check-dot-penelope.mjs`. Toute exécution réelle nécessite l’autorisation explicite des appels payants. Le script ne contacte ni SMTP ni Supabase.
 
 La RPC verrouille l’entreprise et la prospection, vérifie la révision et réserve l’envoi avant SMTP. Une acceptation archive dans `audit_prospection_messages` le texte, le HTML signé, le destinataire, l’objet, l’heure et l’identifiant SMTP. Elle ne confirme pas la livraison. Une relance acceptée propose un suivi à J+7. La saisie de date est à 9 h à Paris.
 

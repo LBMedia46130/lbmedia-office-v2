@@ -1,3 +1,4 @@
+import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import {SIGNATURE_LOGO_CID,isValidEmail,buildHtmlContent,getTextSignature,exchangeConfig,exchangeTransport,signatureLogo} from "@/lib/prospection-exchange";
 import {
   NextResponse,
@@ -692,6 +693,9 @@ export async function POST(
       contentDisposition:
         "inline",
     });
+    if (!(await allowedToSend(prospection.id, recipientEmails))) {
+      return NextResponse.json({ success: false, message: stopWarning }, { status: 409 });
+    }
     const sendResult =
       await transporter.sendMail({
         from: {

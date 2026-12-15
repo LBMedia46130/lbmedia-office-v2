@@ -1,11 +1,16 @@
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
+import { officeUser } from "@/lib/office-sales-user";
+import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { randomUUID } from "node:crypto";
 import { dotContext } from "@/lib/dot-context";
 import { generate, type Task } from "@/lib/dot-penelope";
-import { field, parseWork, publicCopyAllowed } from "@/lib/dot-prospection";
+import {
+  field,
+  parseWork,
+  publicCopyAllowed,
+  followsBrief,
+} from "@/lib/dot-prospection";
 import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import {
   exchangeConfig,
@@ -23,21 +28,7 @@ function failure(message: string, status = 400) {
 }
 type Params = { params: Promise<{ id: string; opportunityId: string }> };
 export async function POST(request: Request, { params }: Params) {
-  const allowed = process.env.OFFICE_ALLOWED_USER_ID;
-  const jar = await cookies();
-  const auth = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
-    {
-      cookies: { getAll: () => jar.getAll(), setAll() {} },
-    },
-  );
-  const {
-    data: { user },
-    error,
-  } = await auth.auth.getUser();
-  if (!allowed || error || user?.id !== allowed)
-    return failure("Accès refusé.", 403);
+  if (!(await officeUser())) return failure("Accès refusé.", 403);
   if (
     request.headers.get("content-type")?.split(";")[0] !== "application/json" ||
     request.headers.get("sec-fetch-site") === "cross-site"
@@ -67,6 +58,11 @@ export async function POST(request: Request, { params }: Params) {
       404,
     );
   const { context, row, messages, active } = loaded;
+  if (action === "call" && !loaded.callAllowed)
+    return failure(
+      "Appel bloqué. Vérifiez les oppositions et les arrêts à qualifier.",
+      409,
+    );
   if (body.revision !== (row?.updated_at ?? null))
     return failure(
       "Version modifiée. Rechargez la page avant de continuer.",
@@ -99,7 +95,7 @@ export async function POST(request: Request, { params }: Params) {
   const conflict = (e: unknown) =>
     failure(
       e instanceof Error && e.message === "blocked"
-        ? "Prospection arrêtée ou fiche inactive. Envoi interdit."
+        ? stopWarning
         : "La fiche a changé ou l’enregistrement a échoué. Rechargez la page.",
       409,
     );
@@ -192,6 +188,23 @@ export async function POST(request: Request, { params }: Params) {
     return failure("Envoi indisponible.");
   const recipient = row.recipient_email;
   if (
+    !follow &&
+    (context.addresses.length > 1 ||
+      (body.addresses &&
+        JSON.stringify(body.addresses) !==
+          JSON.stringify(context.addresses))) &&
+    body.reviewedAddresses !== JSON.stringify(context.addresses)
+  )
+    return Response.json(
+      {
+        success: false,
+        message:
+          "Les coordonnées ont changé ou plusieurs adresses sont disponibles. Vérifiez le destinataire avant l’envoi.",
+        addresses: context.addresses,
+      },
+      { status: 409 },
+    );
+  if (
     !recipient ||
     recipient !== body.confirmedRecipientEmail ||
     !context.addresses.includes(recipient) ||
@@ -209,12 +222,13 @@ export async function POST(request: Request, { params }: Params) {
     email = field(follow ? body.emailContent : row.email_content, 10000, true);
     if (
       /[\r\n]/.test(subject) ||
-      !publicCopyAllowed(subject + " " + email, context.presence)
+      !publicCopyAllowed(subject + " " + email, context.presence) ||
+      !followsBrief(subject + " " + email, work)
     )
       throw Error();
   } catch {
     return failure(
-      "Vérifiez l’objet et le message. Retirez les mentions internes, les prix et les affirmations non vérifiées.",
+      "Vérifiez l’objet et le message. Respectez les canaux choisis et retirez les sources, les prix et les affirmations non vérifiées.",
     );
   }
   const html = buildHtmlContent(email);
@@ -247,6 +261,11 @@ export async function POST(request: Request, { params }: Params) {
     const logo = await signatureLogo();
     const transport = exchangeTransport(config);
     await transport.verify();
+    if (!(await allowedToSend(row.id, [recipient]))) {
+      await write("failed", { token, error: stopWarning }, revision);
+      refresh();
+      return failure(stopWarning, 409);
+    }
     started = true;
     const info = await transport.sendMail({
       from: { name: config.smtpFromName, address: config.smtpUser },

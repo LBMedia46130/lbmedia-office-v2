@@ -92,6 +92,8 @@ export async function dotContext(companyId: string, id: string) {
     company: company.name,
     city: company.city,
     sector: company.sector,
+    postalCode: company.postal_code,
+    audience: company.target_audience,
     contact: name,
     phone:
       company.phone || primary?.phone || primary?.mobile || dot.telephone || "",
@@ -111,6 +113,10 @@ export async function dotContext(companyId: string, id: string) {
         ? {
             id: a.id,
             date: a.created_at,
+            strong:
+              a.global_score >= 80 &&
+              a.local_seo_score >= 75 &&
+              a.seo_score >= 75,
             summary: a.summary.slice(0, 900),
             priorities: a.priorities.slice(0, 3),
             recommendation:
@@ -119,8 +125,15 @@ export async function dotContext(companyId: string, id: string) {
         : null,
     dot,
   };
+  const phoneCheck = await supabaseAdmin.rpc("sales_call_allowed", {
+    p_company: companyId,
+    p_person: context.contact,
+    p_phone: context.phone,
+  });
   return {
+    callAllowed: !phoneCheck.error && phoneCheck.data === true,
     context,
+    contacts,
     row,
     messages,
     active: company.is_active,

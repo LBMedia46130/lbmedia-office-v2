@@ -16,6 +16,7 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
     recipient_email: "test@example.invalid",
     email_content: "Votre page de contact",
   };
+  let permitted = true;
   const mail = [],
     archive = [];
   const query = {
@@ -45,6 +46,9 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
     {
       "@/lib/supabase-admin": {
         supabaseAdmin: {
+          rpc: async (name) => ({
+            data: name === "prospection_allowed" && permitted,
+          }),
           from: (table) =>
             table === "website_audits"
               ? { update: () => ({ eq: () => ({ neq: () => ({}) }) }) }
@@ -83,6 +87,10 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
       }),
       { params: Promise.resolve({ id: p.id }) },
     );
+  permitted = false;
+  assert.equal((await send()).status, 409);
+  assert.equal(mail.length, 0);
+  permitted = true;
   assert.equal((await send()).status, 200);
   assert.equal(archive[0].htmlContent, mail[0].html);
   assert.equal(mail[0].headers["X-LBMedia-Audit-ID"], "audit");
@@ -108,7 +116,7 @@ const demo = {
 };
 const items = original || [
   { ...demo, email: null, activites: ["web", "radio"] },
-  demo,
+  { ...demo, departement: "46", activite: "Boutique" },
   {
     ...demo,
     presence_site: "oui",
@@ -140,7 +148,7 @@ function work(c) {
 }
 test("Orientations Web et Radio, sans site, sans téléphone, présence inconnue et site existant", () => {
   assert.equal(orientation(context(items[0])), approaches[4]);
-  assert.equal(orientation(context(items[1])), approaches[0]);
+  assert.equal(orientation(context(items[1])), approaches[4]);
   assert.equal(orientation(context(items[2])), approaches[2]);
   assert.equal(
     orientation(context({ ...demo, activites: ["radio"] })),
@@ -182,6 +190,7 @@ test("Périmètre du contexte et diagnostic du domaine uniquement", async () => 
     is_active: true,
   };
   const db = {
+    rpc: async () => ({ data: true }),
     from: () => ({
       select() {
         return this;
@@ -273,13 +282,28 @@ test(
     ])
       await exec(fs.readFileSync("supabase/" + file, "utf8"));
     await exec(
-      "insert into companies(name) values ('Historique'); insert into website_audits(company_id,website_url) select id,'https://example.org' from companies; insert into audit_prospections(company_id,website_audit_id,subject) select company_id,id,'Historique' from website_audits;",
+      "insert into companies(name) values ('Historique'); insert into website_audits(company_id,website_url) select id,'https://example.org' from companies; insert into audit_prospections(company_id,website_audit_id,subject,status) select company_id,id,'Historique','stopped' from website_audits;",
     );
     await exec(
       fs.readFileSync(
         "supabase/migrations/20261214225015_dot_prospections.sql",
         "utf8",
       ),
+    );
+    assert.equal(
+      (await query("select reason from prospection_stops"))[0].reason,
+      "unknown",
+    );
+    await assert.rejects(
+      query(
+        "update audit_prospections set status='sent' where status='stopped'",
+      ),
+    );
+    await query(
+      "select qualify_prospection_stop(company_id,null,'later',null,id) from prospection_stops where reason='unknown'",
+    );
+    await query(
+      "update audit_prospections set status='draft' where status='stopped'",
     );
     for (const role of ["anon", "authenticated", "service_role"])
       assert.equal(
@@ -313,6 +337,15 @@ test(
       archiveFailure = false;
     const mail = [];
     const rpc = async (name, p) => {
+      if (name === "prospection_allowed")
+        return {
+          data: (
+            await query("select prospection_allowed($1,$2) ok", [
+              p.p_id,
+              p.p_to,
+            ])
+          )[0].ok,
+        };
       assert.equal(name, "dot_prospection_write");
       if (archiveFailure && p.p_action === "accepted")
         return { error: { message: "interrupt" } };
@@ -344,6 +377,7 @@ test(
         messages,
         row,
         active: true,
+        callAllowed: true,
       };
     };
     const env = {
@@ -439,6 +473,12 @@ test(
       400,
     );
     const send = { confirmedRecipientEmail: w[1].recipient };
+    const changed = await run(1, "send", {
+      ...send,
+      addresses: ["changed@example.invalid"],
+    });
+    assert.equal(changed.code, 409);
+    assert.ok(changed.addresses.includes(w[1].recipient));
     env.VERCEL_ENV = "preview";
     assert.equal((await run(1, "send", send)).code, 403);
     delete env.VERCEL_ENV;
@@ -452,6 +492,9 @@ test(
     );
     assert.equal((await run(1, "send", send)).code, 409);
     assert.equal(mailCalls, 0);
+    await query(
+      "select qualify_prospection_stop(company_id,null,'refused',null,id) from prospection_stops where reason='unknown'",
+    );
     await query(
       "update audit_prospections set status='draft',recipient_email=null where website_audit_id is not null",
     );
@@ -512,6 +555,9 @@ test(
     const glacier = { confirmedRecipientEmail: w[2].recipient };
     assert.equal((await run(2, "send", glacier)).code, 409);
     assert.equal(mailCalls, 2);
+    await query(
+      "select qualify_prospection_stop(company_id,null,'silent',null,id) from prospection_stops where reason='unknown'",
+    );
     await run(1, "track", { status: "follow_up" });
     fail = "uncertain";
     assert.equal((await run(2, "send", glacier)).code, 502);
@@ -540,5 +586,222 @@ test(
     assert.equal((await run(2, "send", glacier)).sent, true);
     assert.equal((await run(2, "send", glacier)).code, 409);
     assert.equal(mailCalls, 4);
+    // Contrôle commun aux messages Dot et après audit, en rôle de service.
+    for (const role of ["anon", "authenticated", "service_role"]) {
+      const [rights] = await query(
+        "select has_function_privilege($1,'qualify_prospection_stop(uuid,uuid,text,text,uuid)','execute') ok,has_table_privilege($1,'prospection_stops','select') visible",
+        [role],
+      );
+      assert.equal(rights.ok, role === "service_role");
+      assert.equal(rights.visible, rights.ok);
+    }
+    const [company] = await query(
+      "insert into companies(name,city,siren) values ('Fictive','Gramat','123450000') returning id",
+    );
+    const [contact] = await query(
+      "insert into company_contacts(company_id,first_name,last_name,email) values ($1,'Alice','Exemple','alice@example.invalid') returning id",
+      [company.id],
+    );
+    const newAudit = async (email, companyId = company.id) => {
+      const [a] = await query(
+        "insert into website_audits(company_id) values ($1) returning id",
+        [companyId],
+      );
+      return (
+        await query(
+          "insert into audit_prospections(company_id,website_audit_id,recipient_email,status,sent_at) values ($1,$2,$3,'sent',now()) returning id,recipient_email",
+          [companyId, a.id, email],
+        )
+      )[0];
+    };
+    const phone = async (name) =>
+      (
+        await query("select sales_call_allowed($1,$2,'') ok", [
+          company.id,
+          name,
+        ])
+      )[0].ok;
+    const can = async (r) =>
+      (
+        await query("select prospection_allowed($1,$2) ok", [
+          r.id,
+          r.recipient_email,
+        ])
+      )[0].ok;
+    const stop = async (reason, target = "", record = null) =>
+      await query("select qualify_prospection_stop($1,$2,$3,$4,null)", [
+        company.id,
+        record,
+        reason,
+        target,
+      ]);
+    const alice = await newAudit("alice@example.invalid"),
+      bob = await newAudit("bob@example.invalid"),
+      both = await newAudit("ALICE@example.invalid; bob@example.invalid");
+    await stop("person", contact.id, alice.id);
+    assert.equal(await phone("Alice Exemple"), false);
+    assert.equal(await phone("Bob Exemple"), true);
+    assert.equal(await can(bob), true);
+    assert.equal(await can(both), false);
+    await query(
+      "update company_contacts set email='new@example.invalid' where id=$1",
+      [contact.id],
+    );
+    assert.equal(await can(await newAudit("new@example.invalid")), false);
+    assert.equal(await can(await newAudit("alice@example.invalid")), false);
+    await assert.rejects(
+      query("update audit_prospections set status='follow_up' where id=$1", [
+        alice.id,
+      ]),
+    );
+    await stop("address", bob.recipient_email, bob.id);
+    assert.equal(await can(await newAudit("BOB@example.invalid", id)), false);
+    const open = await newAudit("open@example.invalid");
+    assert.equal(await can(open), true);
+    await stop("company");
+    assert.equal(await phone("Bob Exemple"), false);
+    assert.equal(await can(open), false);
+    const [again] = await query(
+      "insert into companies(name,siren) values ('Nouvelle fiche','123450000') returning id",
+    );
+    assert.equal(
+      await can(await newAudit("nouveau@example.invalid", again.id)),
+      false,
+    );
   },
 );
+test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent", () => {
+  const shop = {
+    ...demo,
+    activite: "Atelier-boutique de couture",
+    departement: "46",
+    motif: "Ouverture prochaine",
+  };
+  const c = context(shop);
+  assert.equal(orientation(c), approaches[4]);
+  assert.deepEqual(shop.activites, ["web"]);
+  for (const name of [
+    "restaurant",
+    "salon de coiffure",
+    "institut de beauté",
+    "magasin spécialisé",
+    "artisan menuisier pour particuliers",
+    "loisirs",
+    "concession automobile",
+  ]) {
+    assert.equal(
+      orientation(context({ ...shop, activite: name })),
+      approaches[4],
+    );
+  }
+  assert.equal(
+    orientation(context({ ...shop, activite: "Industrie B2B" })),
+    approaches[0],
+  );
+  assert.equal(
+    orientation(context({ ...shop, activite: "Avocat libéral" })),
+    approaches[2],
+  );
+  assert.equal(
+    orientation(context({ ...shop, departement: "12" })),
+    approaches[0],
+  );
+  assert.equal(
+    orientation({
+      ...c,
+      presence: "oui",
+      audit: { strong: true },
+      dot: { ...shop, besoins: [] },
+    }),
+    approaches[3],
+  );
+  const w = work(c);
+  for (const instructions of [
+    "Ne parle pas de la radio.",
+    "Ne pas évoquer la radio.",
+    "Web uniquement",
+    "Sans radio",
+  ]) {
+    assert.equal(
+      shared.followsBrief("Campagne radio", { ...w, instructions }),
+      false,
+      instructions,
+    );
+  }
+  assert.equal(
+    shared.followsBrief("Campagne radio", { ...w, orientation: approaches[2] }),
+    false,
+  );
+  for (const instructions of [
+    "Ne parle pas du site internet.",
+    "Propose uniquement une campagne radio.",
+  ]) {
+    assert.equal(
+      shared.followsBrief("Le site internet", { ...w, instructions }),
+      false,
+    );
+    assert.equal(
+      shared.followsBrief("La radio locale", { ...w, instructions }),
+      true,
+    );
+  }
+  const { validateGenerated, penelopeMessages } = testLoader({
+    openai: class {},
+  })("lib/dot-penelope.ts");
+  assert.ok(
+    validateGenerated(
+      c,
+      { ...w, greeting: "Madame Dupont" },
+      "email",
+      JSON.stringify(emails[1]),
+    ).body.startsWith("Bonjour Madame Dupont,"),
+  );
+  for (const phrase of [
+    "J’ai découvert dans la presse locale",
+    "J’ai lu dans La Dépêche",
+    "J’ai vu passer une publication",
+    "En consultant votre fiche Google",
+    "Dans le cadre de notre veille commerciale",
+    "Nous avons identifié votre entreprise",
+    "Je suis passé à votre boutique",
+    "Comme convenu",
+  ]) {
+    assert.equal(publicCopyAllowed(phrase, "inconnue"), false, phrase);
+  }
+  for (const instructions of [
+    "Raccourcis le message.",
+    "Insiste davantage sur la radio.",
+    "Ne parle pas du site internet.",
+    "Propose uniquement une campagne radio.",
+    "Adopte un ton plus chaleureux.",
+    "Mets en avant notre proximité géographique.",
+    "Propose une rencontre dans son établissement.",
+  ]) {
+    const prompt = penelopeMessages(
+      c,
+      { ...w, instructions, body: "Version initiale" },
+      "email",
+    );
+    assert.ok(prompt[1].content.includes(instructions));
+    assert.ok(prompt[2].content.includes("Version initiale"));
+  }
+  assert.throws(() =>
+    validateGenerated(
+      c,
+      { ...w, instructions: "Sans radio" },
+      "email",
+      JSON.stringify(emails[1]),
+    ),
+  );
+  assert.throws(() =>
+    validateGenerated(
+      c,
+      w,
+      "email",
+      JSON.stringify({
+        subject: "Gramat",
+        body: "Bonjour Monsieur Diarra, je vous écris.",
+      }),
+    ),
+  );
+});

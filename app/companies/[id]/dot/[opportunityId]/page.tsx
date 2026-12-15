@@ -1,3 +1,4 @@
+import SalesHistory from "@/components/companies/SalesHistory";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import PageBanner from "@/components/dashboard/PageBanner";
@@ -6,7 +7,7 @@ import DotProspection from "@/components/companies/DotProspection";
 import DotDetails from "@/components/companies/DotDetails";
 import { dotContext } from "@/lib/dot-context";
 import { getTextSignature } from "@/lib/prospection-exchange";
-import { orientation } from "@/lib/dot-prospection";
+import { orientation, recommendation } from "@/lib/dot-prospection";
 
 export const dynamic = "force-dynamic";
 function date(value: string) {
@@ -50,6 +51,11 @@ export default async function Page({
           eyebrow="Prospection · Pénélope"
           title={c.company}
           description={d.activite || c.sector || "Veille commerciale Dot"}
+        />
+        <SalesHistory
+          company={id}
+          contacts={data.contacts}
+          emails={c.addresses}
         />
         {choices.length > 1 && (
           <nav
@@ -106,7 +112,7 @@ export default async function Page({
               <p className="mb-2 text-slate-500">
                 {d.date_detection?.split("-").reverse().join("/") ||
                   "Date inconnue"}{" "}
-                · {d.activites.join(" + ")}
+                · Dot — {d.activites.join(" + ")}
               </p>
               <p>{d.motif || "Aucun motif renseigné"}</p>
             </div>
@@ -116,6 +122,11 @@ export default async function Page({
               {d.besoins?.map((b) => b.replaceAll("_", " ")).join(" · ") ||
                 "À préciser"}
             </p>
+            <div className="rounded-xl bg-blue-50 p-3">
+              <strong>Suggestion de Pénélope</strong>
+              <p>{recommendation(c).approach}</p>
+              <p>{recommendation(c).why}</p>
+            </div>
             <DotDetails item={d} />
             <div className="border-t border-slate-200 pt-3">
               <strong>
@@ -168,6 +179,7 @@ export default async function Page({
                 initial={work}
                 revision={row?.updated_at ?? null}
                 addresses={c.addresses}
+                callAllowed={data.callAllowed}
                 active={active}
                 audit={!!c.audit}
                 signature={getTextSignature()}
@@ -223,6 +235,7 @@ export default async function Page({
                 initial={work}
                 revision={row.updated_at}
                 addresses={c.addresses}
+                callAllowed={data.callAllowed}
                 active={false}
                 audit={!!c.audit}
                 signature={getTextSignature()}

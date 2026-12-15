@@ -1,30 +1,31 @@
 // Réponses de démonstration déterministes, sans appel externe.
 export const call = {
   introduction:
-    "Bonjour, Laurent Barrès de LBMedia. Est-ce que je peux vous prendre une minute à propos de la réouverture du Beffroi ?",
+    "Bonjour, Laurent Barrès de LBMedia, à Saint-Céré. Est-ce un bon moment pour parler de la reprise du Beffroi ?",
   motif:
-    "J’ai vu deux numéros pour les réservations. Lequel souhaitez-vous mettre en avant ?",
+    "Je vous appelle pour vous proposer de faire connaître votre carte et les temps forts du restaurant à Souillac.",
   questions: [
-    "Comment vos clients réservent-ils aujourd’hui ?",
-    "Avez-vous des services ou des jours que vous aimeriez mieux faire connaître ?",
+    "Quels menus aimeriez-vous mettre en avant ?",
+    "Prévoyez-vous des animations ou des soirées à faire connaître ?",
+    "Quel numéro souhaitez-vous privilégier pour les réservations ?",
   ],
   proposition:
-    "On pourrait réunir la carte et les réservations sur une page simple et relayer la réouverture à la radio autour de Souillac.",
+    "Je pourrais vous aider à présenter vos menus et vos événements en ligne et imaginer avec vous une campagne radio locale pour accompagner la reprise.",
   conclusion:
-    "Auriez-vous dix minutes cette semaine pour en parler sur place ?",
+    "Si l’idée vous intéresse, je serais heureux de passer vous rencontrer au restaurant.",
 };
 export const emails = [
   {
-    subject: "Les réservations du Beffroi à Souillac",
-    body: "Bonjour,\n\nPour la réouverture du Beffroi, quel numéro souhaitez-vous privilégier pour les réservations ? Nous pourrions mettre en avant votre carte en ligne et annoncer la reprise à la radio autour de Souillac.\n\nPuis-je passer vous en parler cette semaine ?",
+    subject: "La reprise du Beffroi à Souillac",
+    body: "Bonjour,\n\nÀ l’occasion de la reprise du Beffroi, je vous propose de mettre en valeur vos menus et vos éventuelles animations en ligne. Une campagne radio locale pourrait aussi faire connaître la reprise.\n\nSeriez-vous disponible pour en parler au restaurant ?",
   },
   {
-    subject: "Montrer les créations de Mode Créa à Gramat",
-    body: "Bonjour Fako Diarra,\n\nPour une retouche ou une pièce sur mesure, voir quelques réalisations aide à se décider avant de pousser la porte de votre atelier.\n\nChez LBMedia, nous pourrions réfléchir avec vous à une galerie de créations qui facilite les demandes d’essayage et aide les habitants de Gramat à vous trouver.\n\nAuriez-vous dix minutes cette semaine pour en discuter ?",
+    subject: "Faire connaître vos créations à Gramat",
+    body: "Bonjour,\n\nÀ l’occasion de l’ouverture de votre atelier-boutique à Gramat, je me permets de vous écrire.\n\nInstallé à Saint-Céré, je dirige LBMedia, une agence de communication de proximité.\n\nPour une création sur mesure, la coupe et les finitions disent beaucoup du savoir-faire de l’atelier. Je pourrais vous accompagner pour présenter quelques pièces en ligne et faciliter les demandes d’essayage.\n\nUne campagne radio locale pourrait aussi faire connaître la boutique et vos services de retouche.\n\nSeriez-vous disponible pour en discuter à l’atelier ?\n\nBien cordialement,",
   },
   {
-    subject: "Trouver le nouveau salon de thé à Rodez",
-    body: "Bonjour Nicolas Quatrefages,\n\nDepuis votre déménagement, la page Contact et Google Maps semblent indiquer deux adresses différentes. Est-ce toujours le cas ?\n\nJe vous propose de vérifier ensemble les informations pratiques et de rendre le salon de thé plus visible dans les recherches locales à Rodez.\n\nPuis-je vous appeler cette semaine ?",
+    subject: "Votre nouvelle adresse et le salon de thé à Rodez",
+    body: "Bonjour,\n\nAvec votre déménagement à Rodez et l’ouverture du salon de thé, vos clients ont deux bonnes raisons de redécouvrir votre boutique.\n\nJe vous propose de vérifier avec vous que votre nouvelle adresse et vos horaires sont cohérents en ligne, puis de mettre en valeur le salon de thé aux côtés de vos glaces artisanales.\n\nSi cette piste vous intéresse, je serais heureux d’en parler avec vous.\n\nBien cordialement,",
   },
 ];
 export const analysis = {
@@ -50,3 +51,46 @@ export const script = [
   "Proposition — " + call.proposition,
   "Conclusion — " + call.conclusion,
 ].join("\n\n");
+export const analyses = [
+  {
+    synthese: "Accompagner la reprise du restaurant à Souillac.",
+    faits:
+      "La fiche contient un numéro de téléphone et aucune adresse électronique. La présence d’un site reste inconnue.",
+    signaux:
+      "Dot rapporte une reprise et deux numéros de réservation différents.",
+    potentiel:
+      "La reprise donne une raison de reprendre contact avec la clientèle locale. L’intérêt du restaurateur reste à établir.",
+    besoins:
+      "Faciliter la consultation de la carte et les réservations. Faire connaître les éventuelles animations.",
+    angle:
+      "Échanger sur les menus et les temps forts que le restaurateur souhaite mettre en avant.",
+    services:
+      "Présentation en ligne de la carte et campagne radio locale à étudier ensemble.",
+    canal: "Téléphone.",
+    vigilance:
+      "Les deux numéros peuvent être valables. Ne rien présumer sur le site.",
+    verification:
+      "Confirmer le numéro à privilégier, les menus et les animations prévues.",
+  },
+  {
+    synthese:
+      "Présenter le savoir-faire de couture et faire connaître l’atelier de Gramat.",
+    faits:
+      "La fiche comprend une adresse professionnelle et un téléphone. La civilité du destinataire reste à confirmer.",
+    signaux:
+      "Dot signale une ouverture récente et suggère une création de site. Seule l’activité Web figure dans l’import.",
+    potentiel:
+      "Des exemples de réalisations peuvent aider une clientèle locale à se projeter avant un essayage. L’ouverture offre aussi une occasion de parler de l’atelier à la radio.",
+    besoins:
+      "Montrer des créations, expliquer les retouches et faciliter les demandes d’essayage.",
+    angle: "Partir des pièces sur mesure et proposer un échange à l’atelier.",
+    services:
+      "Galerie numérique et, en complément, possibilité d’une campagne radio de proximité.",
+    canal: "E-mail professionnel.",
+    vigilance:
+      "Aucune absence de site ni capacité financière ne sont établies.",
+    verification:
+      "Demander quels supports existent et quelles réalisations pourraient être présentées.",
+  },
+  analysis,
+];

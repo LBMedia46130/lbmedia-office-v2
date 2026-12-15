@@ -1,3 +1,4 @@
+import {commercialVoice} from "@/lib/commercial-voice";
 import {
   NextRequest,
   NextResponse,
@@ -374,7 +375,7 @@ Retourne UNIQUEMENT cet objet JSON valide :
             role:
               "system",
             content:
-              "Tu écris pour LBMedia des relances commerciales courtes, humaines et sobres. Le destinataire a déjà reçu un premier message personnalisé. Chaque relance rappelle en une phrase un élément concret et fidèle du premier message afin que le destinataire comprenne immédiatement le contexte, sans répéter tout l'argumentaire. Tu n'inventes aucun constat et tu n'utilises jamais un ton de séquence commerciale automatisée.",
+              commercialVoice+"\n"+ "Tu écris pour LBMedia des relances commerciales courtes, humaines et sobres. Un premier message personnalisé a été envoyé. Ne présume ni livraison ni lecture. Chaque relance rappelle en une phrase un élément concret et fidèle du premier message afin que le destinataire comprenne immédiatement le contexte, sans répéter tout l'argumentaire. Tu n'inventes aucun constat et tu n'utilises jamais un ton de séquence commerciale automatisée.",
           },
           {
             role:

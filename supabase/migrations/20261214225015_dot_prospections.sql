@@ -12,6 +12,128 @@ alter table public.audit_prospections
   add constraint prospection_dot_company foreign key(dot_opportunity_id,company_id)
     references public.opportunities(id,company_id) deferrable initially deferred;
 
+-- Registre indépendant pour conserver les oppositions après réimport ou changement de suivi.
+create table public.prospection_stops (
+ id uuid primary key default gen_random_uuid(),
+ company_id uuid not null, prospection_id uuid, contact_id uuid,
+ siren text, company_name text not null, city text,
+ person text, addresses text[] not null default '{}', subject text,
+ reason text not null check (reason in ('unknown','silent','refused','later','unavailable','unconfirmed','provider','other','company','address','person')),
+ created_at timestamptz not null default now(), qualified_at timestamptz
+);
+alter table public.prospection_stops enable row level security;
+revoke all on public.prospection_stops from public,anon,authenticated;
+grant select,insert,update on public.prospection_stops to service_role;
+create index prospection_stops_company on public.prospection_stops(company_id);
+create index prospection_stops_record on public.prospection_stops(prospection_id);
+create function public.sales_addresses(v text) returns text[] language sql immutable security invoker set search_path='' as $$
+ select array(select distinct a from regexp_split_to_table(lower(coalesce(v,'')),'[[:space:],;]+') a where a<>'' order by a)
+$$;
+-- Historique indéterminé protégé dès la migration, y compris les listes de destinataires.
+insert into public.prospection_stops(company_id,prospection_id,siren,company_name,city,addresses,subject,reason,created_at)
+ select c.id,p.id,coalesce(nullif(c.siren,''),left(c.siret,9)),c.name,c.city,public.sales_addresses(p.recipient_email),p.subject,'unknown',p.updated_at
+ from public.audit_prospections p join public.companies c on c.id=p.company_id where p.status='stopped';
+
+create function public.preserve_prospection_stop() returns trigger language plpgsql security invoker set search_path='' as $$
+begin
+ if tg_op<>'INSERT' and old.status='stopped' and (tg_op='DELETE' or new.status<>'stopped')
+   and exists(select from public.prospection_stops where prospection_id=old.id and reason in ('unknown','person','company','address'))
+ then raise exception 'Arrêt à qualifier ou opposition enregistrée. Consultez le suivi commercial.'; end if;
+ if tg_op='DELETE' then return old; end if;
+ if new.status='stopped' and (tg_op='INSERT' or old.status<>'stopped') then
+   insert into public.prospection_stops(company_id,prospection_id,siren,company_name,city,addresses,subject,reason)
+     select c.id,new.id,coalesce(nullif(c.siren,''),left(c.siret,9)),c.name,c.city,public.sales_addresses(new.recipient_email),new.subject,'unknown'
+     from public.companies c where c.id=new.company_id;
+ end if;
+ return new;
+end $$;
+create trigger preserve_prospection_stop before insert or update of status or delete on public.audit_prospections
+ for each row execute function public.preserve_prospection_stop();
+
+create function public.qualify_prospection_stop(p_company uuid,p_record uuid,p_reason text,p_target text,p_stop uuid)
+returns uuid language plpgsql security invoker set search_path='' as $$
+declare
+ c public.companies%rowtype;
+ a public.prospection_stops%rowtype;
+ t public.company_contacts%rowtype;
+begin
+ select * into strict c from public.companies where id=p_company for update;
+ if p_stop is not null then
+   select * into strict a from public.prospection_stops where id=p_stop and company_id=c.id and reason='unknown' for update;
+ elsif p_record is not null then
+   update public.audit_prospections set status='stopped',follow_up_at=null,updated_at=clock_timestamp()
+     where company_id=c.id and id=p_record and status in ('follow_up','sent','replied') and dot_pending is null;
+   if not found then raise exception 'stale'; end if;
+   select * into strict a from public.prospection_stops where prospection_id=p_record and reason='unknown' for update;
+ else
+   if p_reason not in ('person','address','company') then raise exception 'invalid'; end if;
+   insert into public.prospection_stops(company_id,siren,company_name,city,reason)
+     values(c.id,coalesce(nullif(c.siren,''),left(c.siret,9)),c.name,c.city,'unknown') returning * into a;
+ end if;
+ if p_reason='unknown' then raise exception 'invalid'; end if;
+ if p_reason='person' then
+   select * into strict t from public.company_contacts where company_id=c.id and id=p_target::uuid;
+   a.person:=lower(btrim(t.first_name||' '||t.last_name));
+   a.addresses:=public.sales_addresses(concat_ws(',',t.email,
+    case when t.is_primary and nullif(btrim(t.email),'') is null then c.email end,
+    (select string_agg(o.dot_payload->>'email',',') from public.opportunities o where o.company_id=c.id and
+      lower(btrim(concat_ws(' ',o.dot_payload#>>'{responsable,prenom}',o.dot_payload#>>'{responsable,nom}')))=a.person)));
+ elsif p_reason='address' then
+   if (p_stop is not null and cardinality(a.addresses)>0 and not lower(p_target)=any(a.addresses)) or p_target is null or p_target !~ '^[^@,;[:space:]]+@[^@,;[:space:]]+[.][^@,;[:space:]]+$'
+     or not (lower(p_target)=any(a.addresses||public.sales_addresses(concat_ws(',',c.email,
+      (select string_agg(email,',') from public.company_contacts where company_id=c.id),
+      (select string_agg(dot_payload->>'email',',') from public.opportunities where company_id=c.id)))))
+     then raise exception 'invalid'; end if;
+   a.addresses:=array[lower(p_target)];
+ end if;
+ update public.prospection_stops set reason=p_reason,contact_id=t.id,person=a.person,addresses=a.addresses,qualified_at=clock_timestamp() where id=a.id;
+ return a.id;
+end $$;
+
+-- Même décision pour l'envoi initial, le renvoi et chaque relance. La liste entière est contrôlée.
+create function public.prospection_allowed(p_id uuid,p_to text)
+returns boolean language sql stable security invoker set search_path='' as $$
+ select exists(
+ select from public.audit_prospections p join public.companies c on c.id=p.company_id
+ left join public.opportunities o on o.id=p.dot_opportunity_id
+ where p.id=p_id and c.is_active and p.status<>'stopped'
+ and cardinality(public.sales_addresses(p_to))>0
+ and public.sales_addresses(p_to)=public.sales_addresses(p.recipient_email)
+ and not exists (
+   select from public.prospection_stops s where
+    (s.reason in ('unknown','company') and
+     (s.company_id=c.id or (s.siren ~ '^[0-9]{9}$' and s.siren=coalesce(nullif(c.siren,''),left(c.siret,9)))
+       or (nullif(c.city,'') is not null and lower(c.name)=lower(s.company_name) and lower(c.city)=lower(s.city))))
+    or (s.reason in ('unknown','address','person') and s.addresses && public.sales_addresses(p_to))
+    or (s.reason='person' and (
+      exists(select from public.company_contacts t where
+       (t.id=s.contact_id or (t.company_id=c.id and s.company_id=c.id and lower(btrim(t.first_name||' '||t.last_name))=s.person))
+       and public.sales_addresses(t.email) && public.sales_addresses(p_to))
+      or (s.company_id=c.id and s.person<>'' and (
+         lower(btrim(p.recipient_name))=s.person or
+         (lower(btrim(concat_ws(' ',o.dot_payload#>>'{responsable,prenom}',o.dot_payload#>>'{responsable,nom}')))=s.person
+          and public.sales_addresses(o.dot_payload->>'email') && public.sales_addresses(p_to))
+      ))
+    ))
+ ))
+$$;
+revoke all on function public.sales_addresses(text),public.preserve_prospection_stop(),public.qualify_prospection_stop(uuid,uuid,text,text,uuid),public.prospection_allowed(uuid,text) from public,anon,authenticated;
+grant execute on function public.sales_addresses(text),public.preserve_prospection_stop(),public.qualify_prospection_stop(uuid,uuid,text,text,uuid),public.prospection_allowed(uuid,text) to service_role;
+
+create function public.sales_call_allowed(p_company uuid,p_person text,p_phone text)
+returns boolean language sql stable security invoker set search_path='' as $$
+ select exists (select from public.companies c where c.id=p_company and c.is_active and not exists(
+ select from public.prospection_stops s left join public.company_contacts t on t.id=s.contact_id
+ where (s.company_id=c.id or (s.siren ~ '^[0-9]{9}$' and s.siren=coalesce(nullif(c.siren,''),left(c.siret,9)))
+       or (nullif(c.city,'') is not null and lower(c.name)=lower(s.company_name) and lower(c.city)=lower(s.city)))
+ and (s.reason in ('unknown','company') or (s.reason='person' and
+  (s.person=lower(btrim(p_person)) or lower(btrim(t.first_name||' '||t.last_name))=lower(btrim(p_person))
+   or (length(regexp_replace(p_phone,'[^0-9]','','g'))>=9 and right(regexp_replace(p_phone,'[^0-9]','','g'),9)
+   in (right(regexp_replace(t.phone,'[^0-9]','','g'),9),right(regexp_replace(t.mobile,'[^0-9]','','g'),9))))))))
+$$;
+revoke all on function public.sales_call_allowed(uuid,text,text) from public,anon,authenticated;
+grant execute on function public.sales_call_allowed(uuid,text,text) to service_role;
+
 -- Réservation durable avant SMTP. Une tentative incertaine exige une vérification manuelle.
 create function public.dot_prospection_write(p_id uuid,p_revision timestamptz,p_action text,p_data jsonb)
 returns timestamptz language plpgsql security invoker set search_path = '' as $$
@@ -72,9 +194,7 @@ begin
   elsif p_action='claim' then
     address := lower(btrim(r.recipient_email));
     if address is null or address='' or address is distinct from lower(p_data->>'recipient')
-      or not exists(select from public.companies where id=c and is_active)
-      or exists(select from public.audit_prospections a where a.status='stopped' and
-        (a.company_id=c or address=any(regexp_split_to_array(lower(a.recipient_email),'[[:space:],;]+'))))
+      or not public.prospection_allowed(r.id,address)
       then raise exception 'blocked'; end if;
     initial := p_data->>'kind'='initial';
     select count(*)+1 into seq from public.audit_prospection_messages where audit_prospection_id=r.id and message_type=p_data->>'kind';

@@ -26,6 +26,7 @@ export default function DotProspection({
   url,
   revision,
   addresses,
+  callAllowed,
   active,
   audit,
   signature,
@@ -35,6 +36,7 @@ export default function DotProspection({
   url: string;
   revision: string | null;
   addresses: string[];
+  callAllowed: boolean;
   active: boolean;
   audit: boolean;
   signature: string;
@@ -51,6 +53,8 @@ export default function DotProspection({
   const [busy, wait] = useState("");
   const [confirm, ask] = useState(false);
   const lock = useRef(false);
+  const [review, reviewAddresses] = useState(addresses);
+  const [uncertain, blockSend] = useState(false);
   const dirty =
     !saved.revision || JSON.stringify(saved.work) !== JSON.stringify(work);
   function change(values: Partial<Draft>) {
@@ -80,15 +84,51 @@ export default function DotProspection({
     notify("");
     warn("");
     ask(false);
+    let smtpRequested = false;
     try {
+      let revision = saved.revision;
+      if (action === "send" && dirty) {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "save",
+            revision,
+            work:
+              saved.revision && work.previous === saved.work.previous
+                ? { ...work, previous: snapshot(saved.work) }
+                : work,
+          }),
+        });
+        const entry = await res.json();
+        if (
+          !res.ok ||
+          !entry.success ||
+          !entry.revision ||
+          entry.work.recipient !== work.recipient
+        ) {
+          warn(
+            entry.message || "Brouillon non enregistré. Aucun envoi effectué.",
+          );
+          return;
+        }
+        revision = entry.revision;
+        set(entry.work);
+        save({ revision, work: entry.work });
+      }
+      smtpRequested = action === "send";
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          revision: saved.revision,
+          revision,
           action,
           ...(action === "send"
-            ? { confirmedRecipientEmail: work.recipient }
+            ? {
+                confirmedRecipientEmail: work.recipient,
+                addresses,
+                reviewedAddresses: confirm ? JSON.stringify(review) : undefined,
+              }
             : {
                 work:
                   action === "save" &&
@@ -101,7 +141,13 @@ export default function DotProspection({
       });
       const result = await response.json();
       if (!response.ok || !result.success) {
-        if (action === "send") router.refresh();
+        if (action === "send" && result.addresses) {
+          reviewAddresses(result.addresses);
+          ask(result.addresses.includes(work.recipient));
+        } else if (action === "send" && response.status >= 500) {
+          blockSend(true);
+          router.refresh();
+        }
         warn(result.message || "Opération impossible. Vérifiez la fiche.");
         return;
       }
@@ -110,6 +156,7 @@ export default function DotProspection({
         save({ revision: result.revision, work: result.work });
         notify("Brouillon enregistré. Aucun envoi effectué.");
       } else if (action === "send") {
+        blockSend(true);
         notify(result.message);
         router.refresh();
       } else {
@@ -117,8 +164,9 @@ export default function DotProspection({
         notify("Proposition de Pénélope à relire. Aucun envoi effectué.");
       }
     } catch {
+      if (smtpRequested) blockSend(true);
       warn(
-        action === "send"
+        smtpRequested
           ? "Résultat incertain. Vérifiez Exchange et l’historique avant toute nouvelle action."
           : "Réponse indisponible. Le contenu reste affiché.",
       );
@@ -133,7 +181,7 @@ export default function DotProspection({
     addresses.includes(work.recipient) &&
     work.subject.trim() &&
     work.body.trim() &&
-    !dirty;
+    !uncertain;
   return (
     <fieldset disabled={!!busy} className="min-w-0 space-y-4">
       <section className={panel}>
@@ -166,7 +214,7 @@ export default function DotProspection({
                 className={input}
                 maxLength={2000}
                 rows={2}
-                placeholder="Par exemple, proposer un rendez-vous sur place."
+                placeholder="Par exemple, raccourcis le message ou propose une rencontre sur place."
                 value={work.instructions}
                 onChange={(e) => change({ instructions: e.target.value })}
               />
@@ -209,7 +257,11 @@ export default function DotProspection({
           ))}
         </div>
         {!archived && (
-          <button className={primary} onClick={() => run(tab)}>
+          <button
+            className={primary}
+            disabled={tab === "call" && !callAllowed}
+            onClick={() => run(tab)}
+          >
             {busy === tab
               ? "Pénélope prépare votre contenu…"
               : tab === "analysis"
@@ -245,12 +297,21 @@ export default function DotProspection({
           ))}
         {tab === "call" && (
           <>
+            {!callAllowed && (
+              <p role="alert">
+                Appel bloqué. Consultez le suivi commercial avant toute prise de
+                contact.
+              </p>
+            )}
             <label className="block text-sm font-semibold">
               Trame d’appel
               <textarea
-                className={input + " leading-6"}
+                className={
+                  input +
+                  " leading-6 [field-sizing:content] min-h-32 max-h-[42rem]"
+                }
                 readOnly={archived}
-                rows={work.call ? 18 : 5}
+                rows={work.call ? 21 : 5}
                 maxLength={5000}
                 value={work.call}
                 onChange={(e) => change({ call: e.target.value })}
@@ -259,7 +320,7 @@ export default function DotProspection({
             </label>
             <button
               className={secondary}
-              disabled={!work.call}
+              disabled={!work.call || !callAllowed}
               onClick={() => copy(work.call)}
             >
               Copier la trame
@@ -275,7 +336,9 @@ export default function DotProspection({
                   className={input}
                   disabled={archived}
                   value={work.recipient}
-                  onChange={(e) => change({ recipient: e.target.value })}
+                  onChange={(e) =>
+                    change({ recipient: e.target.value, greeting: "" })
+                  }
                 >
                   <option value="">Choisir une adresse</option>
                   {addresses.map((a) => (
@@ -288,6 +351,27 @@ export default function DotProspection({
                 Sans adresse, vous pouvez préparer le texte et la trame.
                 Complétez la fiche pour envoyer.
               </p>
+            )}
+            {!archived && (
+              <details className="text-sm">
+                <summary className="cursor-pointer">
+                  Salutation · {work.greeting || "Bonjour,"}
+                </summary>
+                <label className="block mt-2">
+                  Civilité et nom confirmés uniquement
+                  <input
+                    className={input}
+                    placeholder="Monsieur Diarra ou Madame Dupont"
+                    maxLength={90}
+                    value={work.greeting || ""}
+                    onChange={(e) => change({ greeting: e.target.value })}
+                  />
+                </label>
+                <p>
+                  La prochaine rédaction utilisera cette salutation. Laissez
+                  vide en cas de doute.
+                </p>
+              </details>
             )}
             <label className="block text-sm font-semibold">
               Objet
@@ -302,8 +386,11 @@ export default function DotProspection({
             <label className="block text-sm font-semibold">
               Message
               <textarea
-                className={input + " leading-6"}
-                rows={work.body ? 10 : 4}
+                className={
+                  input +
+                  " leading-6 [field-sizing:content] min-h-32 max-h-[42rem]"
+                }
+                rows={work.body ? 17 : 4}
                 maxLength={10000}
                 readOnly={archived}
                 value={work.body}
@@ -345,23 +432,31 @@ export default function DotProspection({
               <button
                 className={secondary}
                 disabled={!canSend}
-                onClick={() => ask(true)}
+                onClick={() =>
+                  addresses.length > 1 ||
+                  (saved.work.recipient &&
+                    saved.work.recipient !== work.recipient)
+                    ? ask(true)
+                    : run("send")
+                }
               >
-                Envoyer via Exchange
+                {busy === "send" ? "Envoi en cours…" : "Envoyer l’e-mail"}
               </button>
             )}
           </div>
-          {tab === "email" && dirty && (
+          {tab === "email" && (
             <p className="text-xs text-slate-600">
-              Enregistrez le brouillon avant l’envoi.
+              {work.recipient ? "Destinataire · " + work.recipient + " — " : ""}
+              Le brouillon est enregistré automatiquement avant l’envoi.
             </p>
           )}
           {!active && <p>Fiche inactive. Envoi désactivé.</p>}
           {confirm && canSend && (
             <div className="space-y-3 rounded-xl bg-amber-50 p-4 text-sm">
               <p>
-                Envoyer maintenant à <strong>{work.recipient}</strong> avec
-                l’objet « {work.subject} » ?
+                Vérifiez l’adresse choisie parmi les coordonnées disponibles.
+                Envoyer à <strong>{work.recipient}</strong> avec l’objet «{" "}
+                {work.subject} » ?
               </p>
               <button className={primary} onClick={() => run("send")}>
                 Confirmer l’envoi

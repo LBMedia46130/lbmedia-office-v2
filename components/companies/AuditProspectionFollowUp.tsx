@@ -299,17 +299,10 @@ export default function AuditProspectionFollowUp({
     );
   }
 
-  async function stopFollowUps() {
-    await updateProspection(
-      {
-        status:
-          "stopped",
-
-        followUpAt:
-          null,
-      },
-      "Relances stoppées."
-    );
+  function stopFollowUps() {
+    const panel=document.querySelector<HTMLDetailsElement>("#suivi-commercial > details");
+    if(panel)panel.open=true;
+    document.getElementById("suivi-commercial")?.scrollIntoView();
   }
 
   async function reactivateFollowUps() {
@@ -719,7 +712,7 @@ export default function AuditProspectionFollowUp({
       ) : isStopped ? (
         <div className="mt-5 rounded-xl border border-slate-200 bg-white px-4 py-4">
           <p className="text-sm font-bold text-slate-700">
-            Les relances sont stoppées.
+            Relances arrêtées. Consultez le motif dans le suivi commercial de la fiche.
           </p>
 
           <p className="mt-1 text-xs leading-5 text-slate-500">
@@ -1017,7 +1010,7 @@ export default function AuditProspectionFollowUp({
             >
               {isSaving
                 ? "Enregistrement..."
-                : "Stopper les relances"}
+                : "Arrêt et opposition"}
             </button>
           </div>
         </>

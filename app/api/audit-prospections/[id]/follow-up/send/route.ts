@@ -1,3 +1,4 @@
+import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import {
   readFile,
 } from "node:fs/promises";
@@ -896,6 +897,9 @@ export async function POST(
         .smtp_message_id
         ?.trim() ||
       null;
+    if (!(await allowedToSend(prospection.id, recipientEmails))) {
+      return NextResponse.json({ success: false, message: stopWarning }, { status: 409 });
+    }
     const sendResult =
       await transporter.sendMail({
         from: {

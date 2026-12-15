@@ -1,3 +1,4 @@
+import {commercialVoice} from "@/lib/commercial-voice";
 import {
   NextRequest,
   NextResponse,
@@ -613,7 +614,7 @@ async function generateWithOpenAI(
       role:
         "system",
       content:
-        "Tu écris pour LBMedia des prises de contact commerciales sobres, naturelles et personnalisées, à la première personne du singulier. Le prospect ne doit jamais savoir qu'un diagnostic ou une analyse automatique existe. Les données d'audit servent uniquement de matière interne. Traduis-les en enjeux simples et compréhensibles. N'invente jamais un contenu, une prestation ou une solution précise qui n'est pas établie par les données. Lorsqu'une absence est détectée, formule l'objectif commercial correspondant plutôt que d'inventer le moyen de le résoudre. La proposition commerciale choisie doit déterminer tout le raisonnement du message, pas seulement une phrase ajoutée à la fin. Évite le jargon marketing comme « convertir les visiteurs ». N'utilise jamais d'intertitres artificiels comme « Refonte : », « Optimisation : » ou « Création d'un nouveau site : ». Le mail doit ressembler à un message réellement écrit après avoir parcouru le site. Retourne uniquement un objet JSON valide contenant les champs salesAngle, subject et emailContent.",
+        commercialVoice+"\n"+ "Tu écris pour LBMedia des prises de contact commerciales sobres, naturelles et personnalisées, à la première personne du singulier. Le prospect ne doit jamais savoir qu'un diagnostic ou une analyse automatique existe. Les données d'audit servent uniquement de matière interne. Traduis-les en enjeux simples et compréhensibles. N'invente jamais un contenu, une prestation ou une solution précise qui n'est pas établie par les données. Lorsqu'une absence est détectée, formule l'objectif commercial correspondant plutôt que d'inventer le moyen de le résoudre. La proposition commerciale choisie doit déterminer tout le raisonnement du message, pas seulement une phrase ajoutée à la fin. Évite le jargon marketing comme « convertir les visiteurs ». N'utilise jamais d'intertitres artificiels comme « Refonte : », « Optimisation : » ou « Création d'un nouveau site : ». Le mail doit refléter l’activité sans évoquer la consultation du site. Retourne uniquement un objet JSON valide contenant les champs salesAngle, subject et emailContent.",
     },
     {
       role:
@@ -891,7 +892,7 @@ export async function POST(
       recommendation.type;
     const prompt = `
 Tu écris un premier email de prise de contact pour LBMedia.
-LBMedia a réellement parcouru le site internet de l'entreprise.
+Utilise le diagnostic en interne et valorise l’activité sans raconter la recherche.
 Les informations ci-dessous proviennent d'une analyse INTERNE.
 Elles servent uniquement à t'aider à comprendre le site.
 ==================================================
@@ -1142,7 +1143,7 @@ N'utilise jamais les mots :
 STRUCTURE DU MESSAGE
 ==================================================
 1. "Bonjour,"
-2. Une entrée personnalisée montrant que le site a réellement été parcouru.
+2. Une entrée personnalisée liée au savoir-faire du prospect.
 3. Un élément positif réel.
 4. Le développement correspondant directement à l'ANGLE NARRATIF choisi.
 5. Lorsque pertinent, la présentation naturelle du document joint.

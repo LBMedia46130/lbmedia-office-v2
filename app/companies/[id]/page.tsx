@@ -1,3 +1,4 @@
+import SalesHistory from "@/components/companies/SalesHistory";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import PageBanner from "@/components/dashboard/PageBanner";
@@ -33,7 +34,6 @@ import {
 } from "@/lib/audit-prospections";
 import {
   getAuditProspectionMessages,
-  getLatestAuditProspectionMessage,
   getNextFollowUpSequenceNumber,
 } from "@/lib/audit-prospection-messages";
 import {
@@ -89,14 +89,10 @@ export default async function CompanyPage({
         null,
       ];
   const [
-    latestProspectionMessage,
     prospectionMessages,
     nextFollowUpNumber,
   ] = latestProspection
     ? await Promise.all([
-        getLatestAuditProspectionMessage(
-          latestProspection.id
-        ),
         getAuditProspectionMessages(
           latestProspection.id
         ),
@@ -105,7 +101,6 @@ export default async function CompanyPage({
         ),
       ])
     : [
-        null,
         [],
         1,
       ];
@@ -119,9 +114,6 @@ export default async function CompanyPage({
           "follow_up"
       ) ?? null;
 
-  const hasSentFollowUp =
-    latestProspectionMessage?.message_type ===
-    "follow_up";
   const commercialDiagnosis =
     latestFullAudit
       ? getWebsiteAuditCommercialDiagnosis(
@@ -180,6 +172,7 @@ export default async function CompanyPage({
           title={company.name}
           description="Coordonnées, contacts et suivi commercial de l’entreprise."
         />
+        <SalesHistory company={id} contacts={contacts} emails={[company.email,...opportunities.map(o=>o.dot_payload?.email)]}/>
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
           <Link
             href="/companies"

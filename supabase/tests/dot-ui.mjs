@@ -59,6 +59,37 @@ const adapter = http.createServer(async (req, res) => {
           ]);
     return send(result.rows[0].d);
   }
+  if (
+    req.method === "POST" &&
+    ["sales_call_allowed", "qualify_prospection_stop"].includes(table)
+  ) {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const p = JSON.parse(raw);
+    const answer =
+      table === "sales_call_allowed"
+        ? await db.query("select sales_call_allowed($1,$2,$3) d", [
+            p.p_company,
+            p.p_person,
+            p.p_phone,
+          ])
+        : await db.query("select qualify_prospection_stop($1,$2,$3,$4,$5) d", [
+            p.p_company,
+            p.p_record,
+            p.p_reason,
+            p.p_target,
+            p.p_stop,
+          ]);
+    return send(answer.rows[0].d);
+  }
+  if (table === "prospection_stops")
+    return send(
+      (
+        await db.query("select * from prospection_stops where company_id=$1", [
+          url.searchParams.get("company_id").slice(3),
+        ])
+      ).rows,
+    );
   if (req.method === "POST" && table === "dot_prospection_write") {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -211,12 +242,20 @@ try {
       .waitFor();
   const snap = async (name) => {
     if (!process.env.DOT_SCREEN) return;
-    const full = ["analyse", "appel", "courriel", "reprise"].includes(name);
+    const full = [
+      "analyse",
+      "appel",
+      "courriel",
+      "reprise",
+      "opposition",
+    ].includes(name);
     const viewport = page.viewportSize();
     if (full) {
       await page.setViewportSize({
         width: viewport.width,
-        height: await page.evaluate(() => document.documentElement.scrollHeight),
+        height: await page.evaluate(
+          () => document.documentElement.scrollHeight,
+        ),
       });
       await page.evaluate(() => window.scrollTo(0, 0));
     }
@@ -266,9 +305,29 @@ try {
   await page.getByText("Proposition historique").first().waitFor();
   // Parcours 11B. Seule la génération est simulée, la sauvegarde utilise la RPC locale.
   let prospect = 0;
+  let simulated = 0;
   await page.route("**/api/companies/*/dot/*", async (route) => {
     const { action, work } = route.request().postDataJSON();
     if (action === "save") return route.continue();
+    if (action === "send") {
+      const { confirmedRecipientEmail, revision } = route
+        .request()
+        .postDataJSON();
+      const saved = (
+        await db.query(
+          "select * from audit_prospections where recipient_email=$1",
+          [confirmedRecipientEmail],
+        )
+      ).rows[0];
+      assert.equal(saved.subject, "Montrer les créations de Mode Créa");
+      assert.equal(saved.email_content, emails[1].body);
+      assert.equal(Date.parse(revision), new Date(saved.updated_at).getTime());
+      simulated++;
+      return route.fulfill({
+        status: 409,
+        json: { success: false, message: "Essai intercepté sans SMTP." },
+      });
+    }
     assert.ok(["analysis", "email", "call"].includes(action));
     const result =
       action === "call"
@@ -285,12 +344,13 @@ try {
   });
   const enter = async (i) => {
     prospect = i;
-    await page.goto(base + companyLinks[i]);
+    await page.goto(base + companyLinks[i], { waitUntil: "networkidle" });
     await page
       .getByRole("link", { name: "Préparer une prospection avec Pénélope" })
       .first()
       .click();
     await page.getByLabel("Approche commerciale").waitFor();
+    await page.waitForLoadState("networkidle");
   };
   await enter(0);
   assert.equal(
@@ -302,7 +362,7 @@ try {
     () =>
       document.querySelector("textarea[readonly]") ||
       Array.from(document.querySelectorAll("textarea")).some((t) =>
-        t.value.includes("réouverture"),
+        t.value.includes("reprise"),
       ),
   );
   await button("Copier la trame").click();
@@ -328,6 +388,10 @@ try {
     .waitFor();
   assert.equal(await page.locator("textarea").last().inputValue(), "");
   await enter(1);
+  assert.equal(
+    await page.getByLabel("Approche commerciale").inputValue(),
+    "Communication Web et Radio",
+  );
   await page
     .getByLabel("Instructions complémentaires pour Pénélope")
     .fill("Insister sur la proximité.");
@@ -347,14 +411,23 @@ try {
     await page.getByLabel("Objet", { exact: true }).inputValue(),
     "Montrer les créations de Mode Créa",
   );
-  assert.equal(await button("Envoyer via Exchange").isEnabled(), false);
-  await button("Enregistrer le brouillon").click();
-  await button("Brouillon enregistré").waitFor();
-  await page.reload();
-  await button("Envoyer via Exchange").click();
-  await button("Confirmer l’envoi").waitFor();
+  assert.equal(await button("Envoyer l’e-mail").isEnabled(), true);
   await snap("courriel");
-  await button("Annuler").click();
+  await button("Envoyer l’e-mail").click();
+  await page.getByText("Essai intercepté sans SMTP.").waitFor();
+  assert.equal(simulated, 1);
+  await page.reload();
+  await button("Brouillon enregistré").waitFor();
+  await page.locator("#suivi-commercial > details > summary").click();
+  await page
+    .getByText("Enregistrer une opposition indépendante d’un envoi")
+    .click();
+  await page.getByLabel("Motif de l’arrêt").selectOption("company");
+  await button("Enregistrer l’opposition").click();
+  await page.getByText(/Avant tout contact/).waitFor();
+  await snap("opposition");
+  await button("Trame d’appel").click();
+  assert.equal(await button("Préparer la trame d’appel").isEnabled(), false);
   await enter(2);
   await button("Analyse commerciale").click();
   await button("Analyser l’opportunité").click();
@@ -378,7 +451,7 @@ try {
     0,
   );
   console.log(
-    "11B Chrome OK — 3 contextes, analyse, appel, copie, e-mail, révision, restauration, brouillons, confirmation annulée, mobile.",
+    "11B Chrome OK — 3 contextes, analyse, appel, copie, e-mail, révision, restauration, brouillons, enregistrement automatique, transport intercepté, mobile.",
   );
   assert.deepEqual(errors, []);
   console.log(
