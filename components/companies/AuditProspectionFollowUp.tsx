@@ -1,5 +1,5 @@
 "use client";
-import {commercialBody} from "@/lib/commercial-body";
+import CommercialEmailPreview from "@/components/companies/CommercialEmailPreview";
 
 
 import {
@@ -932,13 +932,8 @@ export default function AuditProspectionFollowUp({
                 <p className="text-xs font-bold uppercase tracking-[0.14em] text-slate-400">
                   Envoi
                 </p>
-                <p className="mt-2 whitespace-pre-wrap text-sm">{commercialBody(generatedFollowUp.emailContent)}</p>
-
+                <CommercialEmailPreview body={generatedFollowUp.emailContent} />
                 <p className="mt-2 text-sm leading-6 text-slate-600">
-                  La signature
-                  LBMedia sera
-                  ajoutée
-                  automatiquement.
                   Aucun PDF ne sera
                   joint à la
                   relance.

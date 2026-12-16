@@ -6,7 +6,6 @@ import AuditProspectionFollowUp from "@/components/companies/AuditProspectionFol
 import DotProspection from "@/components/companies/DotProspection";
 import DotDetails from "@/components/companies/DotDetails";
 import { dotContext } from "@/lib/dot-context";
-import { getTextSignature } from "@/lib/prospection-exchange";
 import { orientation, recommendation } from "@/lib/dot-prospection";
 
 export const dynamic = "force-dynamic";
@@ -182,7 +181,6 @@ export default async function Page({
                 callAllowed={data.callAllowed}
                 active={active}
                 audit={!!c.audit}
-                signature={getTextSignature()}
               />
             )}
             {row?.sent_at && !row.dot_pending && (
@@ -238,7 +236,6 @@ export default async function Page({
                 callAllowed={data.callAllowed}
                 active={false}
                 audit={!!c.audit}
-                signature={getTextSignature()}
                 archived
               />
             )}

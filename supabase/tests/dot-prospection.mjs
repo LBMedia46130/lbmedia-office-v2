@@ -5,6 +5,21 @@ import { createRequire } from "node:module";
 import { testLoader } from "./load-ts.mjs";
 import { emails, call, script, analysis } from "./dot-simulation.mjs";
 const require = createRequire(import.meta.url);
+
+function checkSignature(mail) {
+  for (const part of [mail.html, mail.text]) {
+    assert.equal(part.split("Laurent BARRES").length, 2);
+    assert.equal(part.split(optOut).length, 2);
+    assert.ok(part.indexOf(optOut) < part.indexOf("Laurent BARRES"));
+    assert.ok(part.indexOf("Votre opinion") > part.indexOf("Laurent BARRES"));
+  }
+  const images = mail.attachments.filter(a => a.contentType === "image/png");
+  assert.equal(images.length, 1);
+  assert.equal(images[0].filename, "lbmedia-signature.png");
+  assert.equal(images[0].contentDisposition, "inline");
+  assert.ok(mail.html.includes("cid:" + images[0].cid));
+}
+
 test("Parcours historique après audit, envoi OVH simulé et refus des dossiers Dot", async () => {
   const p = {
     id: "prospection",
@@ -116,6 +131,7 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
     { params: Promise.resolve({ id: p.id }) },
   );
   assert.equal(reply.status, 200);
+  mail.forEach(checkSignature);
   assert.equal(mail[1].text.split(optOut).length, 2);
   assert.equal(mail[1].html.split(optOut).length, 2);
   assert.equal(archive[1].emailContent, commercialBody("Bonjour, un échange ?"));
@@ -578,6 +594,7 @@ test(
     );
     for (const sent of mail)
       assert.ok(sent.text.includes(optOut) && sent.html.includes(optOut));
+    mail.forEach(checkSignature);
     assert.equal(mail[1].inReplyTo, "message-1");
     assert.equal((await loadData(id, ops[1])).messages.length, 2);
     await run(1, "track", { status: "stopped" });

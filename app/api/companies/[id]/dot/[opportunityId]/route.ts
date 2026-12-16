@@ -1,4 +1,4 @@
-import { commercialBody } from "@/lib/commercial-body";
+import { composeCommercialEmail, SIGNATURE_LOGO_CID, SIGNATURE_LOGO_FILE } from "@/lib/email-signature";
 import { consistentFacts } from "@/lib/dot-facts";
 import { officeUser } from "@/lib/office-sales-user";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
@@ -18,9 +18,6 @@ import {
   exchangeConfig,
   exchangeTransport,
   signatureLogo,
-  getTextSignature,
-  buildHtmlContent,
-  SIGNATURE_LOGO_CID,
   isValidEmail,
 } from "@/lib/prospection-exchange";
 
@@ -237,9 +234,9 @@ export async function POST(request: Request, { params }: Params) {
     );
   }
   const original = email;
-  email = commercialBody(original);
+  const { body: composedBody, html, text } = composeCommercialEmail(original, "smtp");
+  email = composedBody;
   if (!email) return failure("Message vide.");
-  const html = buildHtmlContent(email);
   const token = randomUUID();
   let revision;
   try {
@@ -282,7 +279,7 @@ export async function POST(request: Request, { params }: Params) {
       to: recipient,
       subject,
       html,
-      text: email + "\n\n" + getTextSignature(),
+      text,
       inReplyTo: last?.smtp_message_id || undefined,
       references: messages.flatMap((m) =>
         m.smtp_message_id ? [m.smtp_message_id] : [],
@@ -294,7 +291,7 @@ export async function POST(request: Request, { params }: Params) {
       },
       attachments: [
         {
-          filename: "lbmedia-logo.png",
+          filename: SIGNATURE_LOGO_FILE,
           content: logo,
           contentType: "image/png",
           cid: SIGNATURE_LOGO_CID,

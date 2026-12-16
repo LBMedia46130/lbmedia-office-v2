@@ -1,6 +1,7 @@
 "use client";
 import { facts, factKeys, consistentFacts } from "@/lib/dot-facts";
-import { commercialBody } from "@/lib/commercial-body";
+import CommercialEmailPreview from "@/components/companies/CommercialEmailPreview";
+import { composeCommercialEmail } from "@/lib/email-signature";
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -31,7 +32,6 @@ export default function DotProspection({
   callAllowed,
   active,
   audit,
-  signature,
   archived = false,
 }: {
   initial: Work;
@@ -41,7 +41,6 @@ export default function DotProspection({
   callAllowed: boolean;
   active: boolean;
   audit: boolean;
-  signature: string;
   archived?: boolean;
 }) {
   const router = useRouter();
@@ -432,23 +431,15 @@ export default function DotProspection({
             </label>
             {work.body && (
               <div className="rounded-xl bg-slate-50 p-3 text-sm">
-                <strong>Aperçu avant signature</strong>
-                <p className="mt-2 whitespace-pre-wrap">
-                  {commercialBody(work.body)}
-                </p>
+                <strong>Aperçu avant envoi · Aucun PDF</strong>
+                <CommercialEmailPreview body={work.body} />
               </div>
             )}
-            <details className="text-sm text-slate-600">
-              <summary className="cursor-pointer">
-                Signature LBMedia ajoutée à l’envoi · Aucun PDF
-              </summary>
-              <p className="mt-2 whitespace-pre-line">{signature}</p>
-            </details>
             <button
               className={secondary}
               disabled={!work.body || !consistentFacts(work.body, work)}
               onClick={() =>
-                copy(commercialBody(work.body) + "\n\n" + signature)
+                copy(composeCommercialEmail(work.body, "preview").text)
               }
             >
               Copier le message

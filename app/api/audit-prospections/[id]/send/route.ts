@@ -1,6 +1,6 @@
-import {commercialBody} from "@/lib/commercial-body";
+import { composeCommercialEmail, SIGNATURE_LOGO_CID, SIGNATURE_LOGO_FILE } from "@/lib/email-signature";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
-import {SIGNATURE_LOGO_CID,isValidEmail,buildHtmlContent,getTextSignature,exchangeConfig,exchangeTransport,signatureLogo} from "@/lib/prospection-exchange";
+import {isValidEmail,exchangeConfig,exchangeTransport,signatureLogo} from "@/lib/prospection-exchange";
 import {
   NextResponse,
 } from "next/server";
@@ -380,7 +380,8 @@ export async function POST(
       prospection
         .email_content
         ?.trim();
-    const emailContent=commercialBody(originalContent??"");
+    const { body: emailContent, html: htmlContent, text: textContent } =
+      composeCommercialEmail(originalContent ?? "", "smtp");
     const storedAttachmentUrl =
       prospection
         .attachment_url
@@ -656,12 +657,7 @@ export async function POST(
     }
     const transporter=exchangeTransport(config);
     await transporter.verify();
-    const htmlContent =
-      buildHtmlContent(
-        emailContent
-      );
-    const textContent =
-      `${emailContent}\n\n${getTextSignature()}`;
+
     const attachments:
       Parameters<
         typeof transporter.sendMail
@@ -685,7 +681,7 @@ export async function POST(
 
     attachments.push({
       filename:
-        "lbmedia-logo.png",
+        SIGNATURE_LOGO_FILE,
       content:
         signatureLogoBuffer,
       contentType:

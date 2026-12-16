@@ -569,6 +569,7 @@ export default async function CompanyPage({
                     </div>
                     {latestProspection.email_content ? (
                       <AuditProspectionEditor
+                        isResend={latestProspection.status === "sent" || latestProspection.status === "follow_up"}
                         prospectionId={
                           latestProspection.id
                         }
