@@ -546,7 +546,7 @@ export default function AppSidebar() {
           </p>
 
           <p className="mt-1 text-[10px] text-slate-400">
-            Version 2.8.0.0
+            Version 2.8.0.1
           </p>
         </div>
       </div>
