@@ -38,8 +38,23 @@ try {
       const bounds = await card.boundingBox();
       const img = page.getByAltText('LBMedia');
       assert.equal(await img.evaluate(i=>i.naturalWidth),500);
-      assert.equal(await page.locator('a').count(),4);
+      assert.equal(await page.locator('a').count(),3);
       assert.equal(await page.getByText(/^Si vous ne souhaitez/).count(),1);
+      const notice = page.getByText(/^Si vous ne souhaitez/);
+      const bottom = await notice.boundingBox();
+      const firstLine = await notice.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getBoundingClientRect().top + window.scrollY;
+      });
+      assert.ok(firstLine >= bounds.y + bounds.height + 20);
+      for (const colorScheme of ['dark','light']) {
+        await page.emulateMedia({colorScheme});
+        assert.deepEqual(await notice.evaluate(el=>{
+          const style=getComputedStyle(el);
+          return [style.fontSize,style.color,style.backgroundColor];
+        }),['12px','rgb(55, 65, 81)','rgb(255, 255, 255)']);
+      }
       const overflow = await page.evaluate(()=>[...document.querySelectorAll('table,td,a,div')].filter(el=>el.clientWidth && el.scrollWidth>el.clientWidth+1).map(el=>[el.tagName,el.clientWidth,el.scrollWidth,el.innerText.slice(0,20)]));
       console.log(width,variant,bounds.width,bounds.height,overflow);
       assert.equal(overflow.length,0);
@@ -53,8 +68,7 @@ try {
       } else if(variant==='audit'){
         if(width!==320) await target.screenshot({path:path.join(output,width===1440?'prospection.png':'mobile.png')});
       }else if(width===1440){
-        const bottom=await page.getByText(/^https:\/\/g.page/).boundingBox();
-        await page.screenshot({clip:{x:bounds.x-14,y:bounds.y-14,width:548,height:bottom.y+bottom.height-bounds.y+28},
+        await page.screenshot({clip:{x:bounds.x-14,y:bounds.y-14,width:Math.max(520,bottom.width)+28,height:bottom.y+bottom.height-bounds.y+28},
           path:path.join(output,'signature-'+variant+'.png')});
       }
     }

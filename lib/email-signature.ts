@@ -1,4 +1,4 @@
-import { commercialBody, optOut } from "@/lib/commercial-body";
+import { commercialBody, editableCopy, optOut } from "@/lib/commercial-body";
 
 export const SIGNATURE_LOGO_CID = "lbmedia-signature-logo";
 export const SIGNATURE_LOGO_FILE = "lbmedia-signature.png";
@@ -21,11 +21,12 @@ const table = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
 
 const identity = [name, position, ...contacts.map(c => c.value)].join("\n");
 const outlook = [name, position, ...contacts.flatMap(c => [c.value, c.label])].join("\n");
+// Signature client conservée pour les anciens messages et un usage hors prospection.
 const textSignature = [identity, "", invitation, review].join("\n");
 
 // Ne retirer que des blocs complets connus en fin de message, jamais une citation.
 function withoutSignature(raw: string) {
-  let body = raw.replaceAll(optOut, "").trim();
+  let body = editableCopy(raw);
   const normalize = (s: string) => s.replace(/\s+/g, " ").toUpperCase()
     .replace("TÉLÉPHONE", "TELEPHONE");
   while (body) {
@@ -39,7 +40,7 @@ function withoutSignature(raw: string) {
   return body;
 }
 
-function signatureHtml(variant: SignatureVariant, preview: boolean) {
+function signatureHtml(variant: SignatureVariant, preview: boolean, audience: "commercial" | "client") {
   const p = palettes[variant];
   const src = preview ? "/brand/" + SIGNATURE_LOGO_FILE : "cid:" + SIGNATURE_LOGO_CID;
   // Les cellules conditionnelles donnent une largeur fixe à Outlook classique.
@@ -52,7 +53,7 @@ function signatureHtml(variant: SignatureVariant, preview: boolean) {
       </td></tr></table>
     </div>
     <!--[if mso]></td><![endif]-->`).join("");
-  return `
+  const card = `
     <!--[if mso]><table ${table} width="520"><tr><td><![endif]-->
     <table ${table} width="100%" style="table-layout:fixed;width:100%;max-width:520px;border-collapse:collapse">
       <tr><td bgcolor="${p.background}" style="background-color:${p.background};padding:17px 22px 12px;font-size:0">
@@ -70,7 +71,9 @@ function signatureHtml(variant: SignatureVariant, preview: boolean) {
       </td></tr>
     </table>
     <!--[if mso]></td></tr></table><![endif]-->
-    <div style="margin-top:16px;font:bold italic 14.67px/20px Calibri,Arial,sans-serif;color:#1e293b">
+    `;
+  if (audience === "commercial") return card;
+  return card + `<div style="margin-top:16px;font:bold italic 14.67px/20px Calibri,Arial,sans-serif;color:#1e293b">
       ${invitation}<br><a href="${review}" target="_blank" rel="noopener noreferrer" style="color:#0563C1;text-decoration:underline;overflow-wrap:anywhere">${review}</a>
     </div>`;
 }
@@ -81,15 +84,21 @@ function escapeBody(value: string) {
 }
 
 export function composeCommercialEmail(raw: string, context: "preview" | "smtp", variant: SignatureVariant = "B") {
-  const body = commercialBody(withoutSignature(raw));
+  const copy = withoutSignature(raw);
+  // Les historiques conservent le corps sans carte, comme avant.
+  const body = commercialBody(copy);
   if (!body) return { body, text: "", fragment: "", html: "" };
-  const lines = body.split(/\r?\n/).map(line => line.trim()
+  const closing = /^(?:(?:bien |très )?(?:cordialement|amicalement|respectueusement)|(?:bien )?à (?:vous|toi|bientôt|très bientôt)|(?:très )?bonne (?:journée|soirée|semaine|fin de .+)|(?:mes |avec mes )?(?:meilleures )?salutations.*|au plaisir.*|merci(?: à vous| par avance| d’avance)?|je vous prie d.agréer.*)[,.! ]*$/iu;
+  const lastLine = copy.split("\n").at(-1)?.trim() ?? "";
+  const message = closing.test(lastLine) ? copy : copy + "\n\nBien cordialement,";
+  const lines = message.split(/\r?\n/).map(line => line.trim()
     ? `<div style="margin:0 0 10px">${escapeBody(line)}</div>`
     : '<div style="height:12px"></div>').join("");
   const fragment = `<div style="font:15px/1.65 Arial,Helvetica,sans-serif;color:#1e293b;overflow-wrap:anywhere;text-align:left">
-    ${lines}<div style="height:16px"></div>${signatureHtml(variant, context === "preview")}
+    ${lines}<div style="height:16px"></div>${signatureHtml(variant, context === "preview", "commercial")}
+    <div style="padding-top:20px;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:18px;color:#374151;background-color:#ffffff">${optOut}</div>
   </div>`;
   const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
     <body style="margin:0;padding:0;background:#ffffff"><div style="max-width:640px;padding:24px">${fragment}</div></body></html>`;
-  return { body, fragment, html, text: body + "\n\n" + textSignature };
+  return { body, fragment, html, text: [message, identity, optOut].join("\n\n") };
 }

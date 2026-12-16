@@ -18,20 +18,21 @@ if (output) fs.mkdirSync(output, { recursive: true });
 
 function check(message) {
   for (const part of [message.text, message.html]) {
-    const markers = [optOut, "Laurent BARRES", "Votre opinion", "https://g.page/"];
-    for (const marker of markers.slice(0, 3)) assert.equal(part.split(marker).length, 2);
+    assert.doesNotMatch(part, /Votre opinion|g\.page/);
+    const markers = ["Bien cordialement,", "Laurent BARRES", optOut];
+    for (const marker of markers) assert.equal(part.split(marker).length, 2);
     const order = markers.map(marker => part.indexOf(marker));
     assert.ok(order.every((pos, i) => pos >= 0 && (!i || pos > order[i - 1])));
   }
   assert.equal(message.html.split("cid:" + SIGNATURE_LOGO_CID).length, 2);
   assert.deepEqual([...message.html.matchAll(/href="([^"]+)"/g)].map(m => m[1]), [
-    "tel:0680061019", "mailto:laurent@lbmedia.fr", "https://www.lbmedia.fr/", "https://g.page/r/CTKGKOZp_eMFEBM/review",
+    "tel:0680061019", "mailto:laurent@lbmedia.fr", "https://www.lbmedia.fr/",
   ]);
 }
 
 test("Aperçu et SMTP identiques hors source du logo, HTML échappé", () => {
   for (const variant of ["A","B"]) {
-    const raw = sample + "\n<img src=x onerror=alert(1)> &";
+    const raw = "<img src=x onerror=alert(1)> &\n" + sample;
     const m = compose(raw, "smtp", variant);
     check(m);
     assert.ok(m.html.includes(variant === "A" ? "#071722" : "#F5F7F9"));
@@ -40,6 +41,21 @@ test("Aperçu et SMTP identiques hors source du logo, HTML échappé", () => {
       compose(raw, "preview", variant).fragment);
   }
   assert.equal(compose(optOut, "smtp").html, "");
+});
+
+test("Formule de politesse, opposition finale et ancienne invitation client", () => {
+  const prior = "Laurent BARRES\nDIRECTEUR\n06.80.06.10.19\nlaurent@lbmedia.fr\nwww.lbmedia.fr\n\nVotre opinion sur LBMedia nous intéresse. Publiez un avis sur notre fiche Google.\nhttps://g.page/r/CTKGKOZp_eMFEBM/review";
+  const raw = ["Bonjour,", optOut, prior].join("\n\n");
+  const mail = compose(raw, "smtp");
+  check(mail);
+  assert.ok(mail.text.endsWith(optOut));
+  assert.equal(compose(mail.text, "preview").text, mail.text);
+  assert.equal(compose(raw, "preview").text, mail.text);
+  for (const ending of ["Cordialement,", "Bonne journée !", "Bien à vous,"]) {
+    const text = compose("Bonjour,\n\n" + ending, "smtp").text;
+    assert.ok(text.includes(ending + "\n\nLaurent BARRES"));
+    assert.ok(!text.includes("Bien cordialement"));
+  }
 });
 
 test("Copies, anciens brouillons, texte Outlook et opposition sans doublons", () => {

@@ -10,8 +10,8 @@ function checkSignature(mail) {
   for (const part of [mail.html, mail.text]) {
     assert.equal(part.split("Laurent BARRES").length, 2);
     assert.equal(part.split(optOut).length, 2);
-    assert.ok(part.indexOf(optOut) < part.indexOf("Laurent BARRES"));
-    assert.ok(part.indexOf("Votre opinion") > part.indexOf("Laurent BARRES"));
+    assert.ok(part.indexOf(optOut) > part.indexOf("Laurent BARRES"));
+    assert.doesNotMatch(part, /Votre opinion|g\.page/);
   }
   const images = mail.attachments.filter(a => a.contentType === "image/png");
   assert.equal(images.length, 1);
