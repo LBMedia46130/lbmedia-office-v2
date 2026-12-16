@@ -1,3 +1,5 @@
+import { commercialTest, refused } from "@/lib/commercial-test-email";
+import { reservedRecipient } from "@/lib/test-address";
 import { composeCommercialEmail, SIGNATURE_LOGO_CID, SIGNATURE_LOGO_FILE } from "@/lib/email-signature";
 import { consistentFacts } from "@/lib/dot-facts";
 import { officeUser } from "@/lib/office-sales-user";
@@ -26,6 +28,7 @@ function failure(message: string, status = 400) {
   return Response.json({ success: false, message }, { status });
 }
 type Params = { params: Promise<{ id: string; opportunityId: string }> };
+export { POST as PUT };
 export async function POST(request: Request, { params }: Params) {
   if (!(await officeUser())) return failure("Accès refusé.", 403);
   if (
@@ -50,6 +53,9 @@ export async function POST(request: Request, { params }: Params) {
     return failure("Requête invalide.");
   }
   const action: string = body.action;
+  const testing = request.method === "PUT";
+  if (testing !== Object.hasOwn(body,"test") || (testing && !["send","sendFollow"].includes(action)))
+    return refused("Mode invalide.",400);
   const loaded = await dotContext(id, opportunityId).catch(() => null);
   if (!loaded)
     return failure(
@@ -188,6 +194,7 @@ export async function POST(request: Request, { params }: Params) {
   if (!["send", "sendFollow"].includes(action) || !row || !active)
     return failure("Envoi indisponible.");
   const recipient = row.recipient_email;
+  if (recipient && reservedRecipient(recipient)) return refused("Adresse réservée aux tests internes.");
   if (
     !follow &&
     (context.addresses.length > 1 ||
@@ -237,6 +244,10 @@ export async function POST(request: Request, { params }: Params) {
   const { body: composedBody, html, text } = composeCommercialEmail(original, "smtp");
   email = composedBody;
   if (!email) return failure("Message vide.");
+  if (testing) return commercialTest(body.test, {
+    id:row.id, revision:row.updated_at, companyId:id, kind:follow ? "dot_follow" : "dot",
+    recipients:[recipient], subject, html, text,
+  });
   const token = randomUUID();
   let revision;
   try {

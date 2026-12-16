@@ -313,9 +313,20 @@ try {
   await page.getByText("Proposition historique").first().waitFor();
   // Parcours 11B. Seule la génération est simulée, la sauvegarde utilise la RPC locale.
   let prospect = 0;
+  let testCount = 0;
   let simulated = 0;
+  await page.route("**/api/audit-prospections/*/test-email", route=>route.fulfill({json:[
+    {created_at:"2026-12-16T19:54:23Z",test_type:"dot",subject:"[TEST LBMEDIA] Présenter votre nouvelle collection",test_recipient:"contact@lbmedia.fr",status:"accepted"}
+  ]}));
   await page.route("**/api/companies/*/dot/*", async (route) => {
     const { action, work } = route.request().postDataJSON();
+    if(route.request().method()==="PUT"){
+      const {test}=route.request().postDataJSON();
+      if(test.stage==="prepare")return route.fulfill({json:{success:true,company:"Atelier du Lot",subject:"[TEST LBMEDIA] Présenter votre nouvelle collection",files:[],key:"local",fingerprint:"mock",to:"contact@lbmedia.fr",recipient:"atelier@example.invalid"}});
+      assert.equal(test.stage,"confirm");
+      testCount++;
+      return route.fulfill({json:{success:true,message:"Test accepté par Exchange pour contact@lbmedia.fr. Suivi commercial inchangé."}});
+    }
     if (action === "save") return route.continue();
     if (action === "send") {
       const { confirmedRecipientEmail, revision } = route
@@ -434,6 +445,37 @@ try {
   assert.equal(await button("Envoyer l’e-mail").isEnabled(), true);
   await page.getByText(/Si vous ne souhaitez plus recevoir/).waitFor();
   await snap("courriel");
+  const trial = button("Envoyer un e-mail de test");
+  assert.ok(await trial.isDisabled());
+  await button("Enregistrer le brouillon").click();
+  await button("Brouillon enregistré").waitFor();
+  if(process.env.DOT_SCREEN)await trial.locator("..").locator("..").screenshot({
+    path:path.join(process.env.DOT_SCREEN,"actions.png")
+  });
+  await trial.click();
+  const dialog = page.getByRole("dialog",{name:"Confirmer l’envoi de test"});
+  await dialog.getByText("contact@lbmedia.fr",{exact:true}).waitFor();
+  const initialViewport = page.viewportSize();
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
+    if(process.env.DOT_SCREEN)await dialog.screenshot({path:path.join(process.env.DOT_SCREEN,"confirmation-"+width+".png")});
+  }
+  await button("Annuler").click();
+  assert.equal(testCount,0);
+  await page.setViewportSize(initialViewport);
+  await trial.click();
+  await button("Confirmer l’envoi du test").click();
+  await page.getByText(/Test accepté par Exchange/).waitFor();
+  assert.equal(testCount,1);
+  assert.equal(simulated,0);
+  await page.reload();
+  await page.getByText("Historique des tests internes").click();
+  await page.getByText(/Présenter votre nouvelle collection/).waitFor();
+  if(process.env.DOT_SCREEN)await page.locator("details").filter({hasText:"Historique des tests internes"}).last().screenshot({path:path.join(process.env.DOT_SCREEN,"historique.png")});
+  await button("E-mail").click();
+  await page.getByLabel("Instructions complémentaires pour Pénélope").fill("Présentation locale");
+  assert.ok(await trial.isDisabled());
   await button("Envoyer l’e-mail").click();
   await page.getByText("Essai intercepté sans SMTP.").waitFor();
   assert.equal(simulated, 1);

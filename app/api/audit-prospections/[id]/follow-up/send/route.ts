@@ -1,3 +1,5 @@
+import { commercialTest, refused, testAccess } from "@/lib/commercial-test-email";
+import { reservedRecipient } from "@/lib/test-address";
 import { composeCommercialEmail, SIGNATURE_LOGO_CID, SIGNATURE_LOGO_FILE } from "@/lib/email-signature";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import { signatureLogo } from "@/lib/prospection-exchange";
@@ -23,6 +25,7 @@ type RouteContext = {
   }>;
 };
 type SendRequestBody = {
+  test?: unknown;
   confirmedRecipientEmail?: unknown;
   subject?: unknown;
   emailContent?: unknown;
@@ -104,10 +107,13 @@ function isValidEmail(
     value
   );
 }
+export { POST as PUT };
 export async function POST(
   request: Request,
   context: RouteContext
 ) {
+  const testing = request.method === "PUT";
+  if (testing && !(await testAccess(request))) return refused("Accès refusé.",403);
   try {
     const smtpHost =
       process.env
@@ -178,6 +184,7 @@ export async function POST(
       body =
         null;
     }
+    if (testing !== (body != null && Object.hasOwn(body, "test"))) return refused("Mode invalide.",400);
     const confirmedRecipientValue =
       typeof body
         ?.confirmedRecipientEmail ===
@@ -275,6 +282,7 @@ export async function POST(
         `
           id,
           company_id,
+          updated_at,
           website_audit_id,
           status,
           recipient_email,
@@ -422,6 +430,7 @@ export async function POST(
       normalizeRecipientEmails(
         recipientEmail
       );
+    if (recipientEmails.some(reservedRecipient)) return refused("Adresse réservée aux tests internes.");
     const storedRecipientsCanonical =
       canonicalRecipientEmails(
         recipientEmail
@@ -589,6 +598,10 @@ export async function POST(
         }
       );
     }
+    if (testing) return commercialTest(body?.test, {
+      id, companyId:prospection.company_id, revision:prospection.updated_at, kind:"audit_follow",
+      recipients:recipientEmails, subject, html:htmlContent, text:textContent,
+    });
     const recipientName =
       prospection
         .recipient_name

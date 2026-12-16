@@ -1,3 +1,4 @@
+import { TestHistory } from "@/components/companies/CommercialTest";
 import SalesHistory from "@/components/companies/SalesHistory";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -651,6 +652,7 @@ export default async function CompanyPage({
                         recommendedProposalType
                       }
                     />
+                    <TestHistory key={latestProspection.id} id={latestProspection.id} />
                     <AuditProspectionFollowUp
                       prospectionId={
                         latestProspection.id

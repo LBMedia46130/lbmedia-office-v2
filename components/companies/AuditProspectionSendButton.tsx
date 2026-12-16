@@ -1,4 +1,5 @@
 "use client";
+import { CommercialTestButton } from "@/components/companies/CommercialTest";
 import {
   useEffect,
   useState,
@@ -257,12 +258,16 @@ export default function AuditProspectionSendButton({
     prospectionId,
     status,
   ]);
-  const followUpIsDue =
-    Boolean(
-      followUpAt &&
-        new Date(followUpAt).getTime() <=
-          Date.now()
-    );
+  // Réévaluer le droit de renvoi et de test quand la relance arrive à échéance.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!followUpAt) return;
+    const remaining = Date.parse(followUpAt) - now;
+    if (remaining <= 0 || !Number.isFinite(remaining)) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining, 60000));
+    return () => window.clearTimeout(timer);
+  }, [followUpAt, now]);
+  const followUpIsDue = Boolean(followUpAt && Date.parse(followUpAt) <= now);
   async function resendEmail() {
     const normalizedResendRecipient =
       recipientEmail
@@ -567,21 +572,26 @@ export default function AuditProspectionSendButton({
                   ci-dessous.
                 </p>
               ) : (
-                <button
-                  type="button"
-                  onClick={
-                    resendEmail
-                  }
-                  disabled={
-                    isSending ||
-                    !recipientEmail?.trim()
-                  }
-                  className="mt-3 inline-flex items-center justify-center rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isSending
-                    ? "Renvoi en cours..."
-                    : "Renvoyer l’audit"}
-                </button>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <CommercialTestButton url={"/api/audit-prospections/"+prospectionId+"/send"}
+                    disabled={isSending || !recipientEmail?.trim() || hasUnsavedChanges || editorIsSaving}
+                    payload={{sendMode:"resend",confirmedRecipientEmail:recipientEmail?.trim().toLowerCase()}} />
+                  <button
+                    type="button"
+                    onClick={
+                      resendEmail
+                    }
+                    disabled={
+                      isSending ||
+                      !recipientEmail?.trim()
+                    }
+                    className="mt-3 inline-flex items-center justify-center rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isSending
+                      ? "Renvoi en cours..."
+                      : "Renvoyer l’audit"}
+                  </button>
+                </div>
               )}
             </div>
             {message ? (
@@ -930,6 +940,9 @@ export default function AuditProspectionSendButton({
             </p>
           ) : null}
         </div>
+        <CommercialTestButton url={"/api/audit-prospections/"+prospectionId+"/send"}
+          disabled={!canSend} payload={{confirmedRecipientEmail:normalizedRecipient,
+            attachClientReport,auditPreview,proposalPreview}} />
         <button
           type="button"
           onClick={

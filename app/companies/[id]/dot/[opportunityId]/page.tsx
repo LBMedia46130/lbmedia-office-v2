@@ -1,3 +1,4 @@
+import { TestHistory } from "@/components/companies/CommercialTest";
 import SalesHistory from "@/components/companies/SalesHistory";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -197,6 +198,7 @@ export default async function Page({
                 />
               </section>
             )}
+            {row && <TestHistory id={row.id} />}
             {row &&
             (messages.length > 0 ||
               row.dot_pending ||

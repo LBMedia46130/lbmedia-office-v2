@@ -1,3 +1,5 @@
+import { commercialTest, refused, testAccess } from "@/lib/commercial-test-email";
+import { reservedRecipient } from "@/lib/test-address";
 import { composeCommercialEmail, SIGNATURE_LOGO_CID, SIGNATURE_LOGO_FILE } from "@/lib/email-signature";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import {isValidEmail,exchangeConfig,exchangeTransport,signatureLogo} from "@/lib/prospection-exchange";
@@ -32,6 +34,7 @@ type RouteContext = {
   }>;
 };
 type SendRequestBody = {
+  test?: unknown;
   confirmedRecipientEmail?: unknown;
   sendMode?: unknown;
   attachClientReport?: unknown;
@@ -125,10 +128,13 @@ function proposalRequiresPdf(
     "optimization"
   );
 }
+export { POST as PUT };
 export async function POST(
   request: Request,
   context: RouteContext
 ) {
+  const testing = request.method === "PUT";
+  if (testing && !(await testAccess(request))) return refused("Accès refusé.",403);
   try {
     const config=exchangeConfig();
     const {smtpHost,smtpPort,smtpUser,smtpPassword,smtpFromName}=config;
@@ -174,6 +180,7 @@ export async function POST(
       body =
         null;
     }
+    if (testing !== (body != null && Object.hasOwn(body, "test"))) return refused("Mode invalide.",400);
     const sendMode = body?.sendMode === undefined ? "initial" : body.sendMode;
     if (sendMode !== "initial" && sendMode !== "resend") return NextResponse.json({ success: false, message: "Mode d’envoi invalide." }, { status: 400 });
     const isResend = sendMode === "resend";
@@ -245,6 +252,7 @@ export async function POST(
         `
           id,
           company_id,
+          updated_at,
           website_audit_id,
           status,
           proposal_type,
@@ -311,6 +319,7 @@ export async function POST(
       normalizeRecipientEmails(
         recipientEmail
       );
+    if (recipientEmails.some(reservedRecipient)) return refused("Adresse réservée aux tests internes.");
     const storedRecipientsCanonical =
       canonicalRecipientEmails(
         recipientEmail
@@ -607,6 +616,15 @@ export async function POST(
         { status: error.status }
       );
     }
+    if (testing) return commercialTest(body?.test, {
+      id, companyId:prospection.company_id, revision:prospection.updated_at, kind:isResend ? "resend" : "audit",
+      recipients:recipientEmails, subject, html:htmlContent, text:textContent,
+      pdfs: [
+        ...(proposalAttachment ? [proposalAttachment] : []),
+        ...(attachClientReport && clientReportBuffer && clientReportFilename
+          ? [{ filename:clientReportFilename, content:clientReportBuffer }] : []),
+      ],
+    });
     // Conserver exactement les octets du PDF qui seront joints à cet envoi.
     // Un chemin unique empêche un renvoi d'écraser un document précédent.
     let clientReportStoragePath: string | null = null;

@@ -1,4 +1,5 @@
 "use client";
+import { CommercialTestButton } from "@/components/companies/CommercialTest";
 import { facts, factKeys, consistentFacts } from "@/lib/dot-facts";
 import CommercialEmailPreview from "@/components/companies/CommercialEmailPreview";
 import { composeCommercialEmail } from "@/lib/email-signature";
@@ -477,11 +478,14 @@ export default function DotProspection({
                 {busy === "send" ? "Envoi en cours…" : "Envoyer l’e-mail"}
               </button>
             )}
+            {tab === "email" && <CommercialTestButton url={url} disabled={!canSend || dirty || !!busy}
+              payload={{action:"send", revision:saved.revision, confirmedRecipientEmail:work.recipient,
+                addresses, reviewedAddresses:JSON.stringify(addresses)}} />}
           </div>
           {tab === "email" && (
             <p className="text-xs text-slate-600">
               {work.recipient ? "Destinataire · " + work.recipient + " — " : ""}
-              Le brouillon est enregistré automatiquement avant l’envoi.
+              Enregistrez le brouillon avant un test. L’envoi commercial enregistre automatiquement les modifications.
             </p>
           )}
           {!active && <p>Fiche inactive. Envoi désactivé.</p>}

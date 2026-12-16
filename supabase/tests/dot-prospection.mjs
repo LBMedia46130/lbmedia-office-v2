@@ -369,6 +369,21 @@ test(
           )[0].id,
       ),
     );
+    await exec(fs.readFileSync("supabase/migrations/20261216210000_commercial_email_tests.sql","utf8"));
+    const tests = [];
+    let testFault = "";
+    const from = table => ({
+      select(){return this},eq(key,value){this.value=value;return this},
+      order(){return this},limit(){return this},
+      async single(){
+        return {data:(await query(table==="companies"?"select name from companies where id=$1":
+          "select updated_at::text as updated_at,dot_pending from audit_prospections where id=$1",[this.value]))[0]};
+      },
+      async maybeSingle(){
+        assert.equal(table,"commercial_email_tests");
+        return {data:(await query("select id,status from commercial_email_tests where prospection_id=$1 order by ordinal desc limit 1",[this.value]))[0]};
+      }
+    });
     let user = "other",
       response,
       fail = "",
@@ -386,6 +401,17 @@ test(
             ])
           )[0].ok,
         };
+      if(name==="reserve_commercial_test"){
+        try {
+          return {data:(await query("select reserve_commercial_test($1,$2,$3,$4,$5) ok",
+            [p.p_id,p.p_test,p.p_revision,p.p_last,JSON.stringify(p.p_data)]))[0].ok};
+        }catch(e){if(e.code!=="23505"&&e.message!=="stale")throw e;return {error:true}}
+      }
+      if(name==="finish_commercial_test"){
+        if(testFault==="archive" && p.p_status==="accepted")return {error:true};
+        return {data:(await query("select finish_commercial_test($1,$2,$3) ok",
+          [p.p_test,p.p_status,JSON.stringify(p.p_result)]))[0].ok};
+      }
       assert.equal(name, "dot_prospection_write");
       if (archiveFailure && p.p_action === "accepted")
         return { error: { message: "interrupt" } };
@@ -435,7 +461,7 @@ test(
             auth: { getUser: () => ({ data: { user: { id: user } } }) },
           }),
         },
-        "@/lib/supabase-admin": { supabaseAdmin: { rpc } },
+        "@/lib/supabase-admin": { supabaseAdmin: { rpc, from } },
         "@/lib/dot-context": { dotContext: loadData },
         "node:fs/promises": { readFile: async () => Buffer.from("logo") },
         "node:path": require("node:path"),
@@ -458,6 +484,11 @@ test(
               if (fail === "verify") throw Error();
             },
             sendMail: async (m) => {
+              if(m.to==="contact@lbmedia.fr"){
+                tests.push(m);
+                if(testFault==="timeout")throw Error("timeout");
+                return {accepted:[m.to],messageId:"interne"};
+              }
               mailCalls++;
               if (fail === "uncertain") throw Error();
               mail.push(m);
@@ -475,7 +506,7 @@ test(
       (await loadData(id, ops[i])).row?.updated_at ?? null;
     async function run(i, action, extra = {}) {
       const request = new Request("http://localhost", {
-        method: "POST",
+        method: extra.test ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, revision: await revision(i), ...extra }),
       });
@@ -535,6 +566,7 @@ test(
     );
     assert.equal((await run(1, "send", send)).code, 409);
     assert.equal(mailCalls, 0);
+    assert.equal((await run(1,"send",{...send,test:{stage:"prepare"}})).code,409);
     await query(
       "select qualify_prospection_stop(company_id,null,'refused',null,id) from prospection_stops where reason='unknown'",
     );
@@ -564,6 +596,26 @@ test(
     );
     assert.equal((await loadData(id, ops[1])).messages.length, 0);
     fail = "";
+    const prepare = {stage:"prepare"};
+    const confirm = ({key,fingerprint})=>({stage:"confirm",key,fingerprint});
+    const trial = (test,extra={})=>run(1,"send",{...send,...extra,test});
+    // Même si une adresse interne se trouve sur la fiche, le chemin commercial est interdit.
+    const reserved="contact@lbmedia.fr";
+    await query("update audit_prospections set recipient_email=$1 where dot_opportunity_id=$2",[reserved,ops[1]]);
+    assert.equal((await run(1,"send",{confirmedRecipientEmail:reserved})).code,409);
+    await query("update audit_prospections set recipient_email=$1 where dot_opportunity_id=$2",[w[1].recipient,ops[1]]);
+    const original = await loadData(id, ops[1]);
+    const q1=await trial(prepare), q2=await trial(prepare);
+    assert.equal(q1.code,200,JSON.stringify(q1));
+    assert.equal(q1.to,"contact@lbmedia.fr");
+    assert.equal(tests.length,0);
+    assert.equal((await trial({...confirm(q1),to:"evil@example.invalid"})).code,400);
+    const parallel=await Promise.all([trial(confirm(q1)),trial(confirm(q2)),trial(confirm(q1))]);
+    assert.equal(parallel.filter(r=>r.success).length,1);
+    assert.equal(tests.length,1);
+    assert.equal((await trial(confirm(await trial(prepare)))).code,200);
+    assert.equal(tests.length,2);
+    assert.deepEqual(await loadData(id,ops[1]),original);
     const version = await revision(1);
     const pair = await Promise.all([
       run(1, "send", { ...send, revision: version }),
@@ -587,6 +639,10 @@ test(
       body: "Bonjour, avez-vous pu réfléchir à une galerie de créations ?",
     };
     const follow = (await run(1, "follow")).followUp;
+    const beforeFollow = await loadData(id,ops[1]);
+    const dryFollow = test=>run(1,"sendFollow",{...send,...follow,test});
+    assert.equal((await dryFollow(confirm(await dryFollow(prepare)))).code,200);
+    assert.deepEqual(await loadData(id,ops[1]),beforeFollow);
     assert.equal(model, load("lib/openai-models.ts").openAIModels.followUp);
     assert.equal(
       (await run(1, "sendFollow", { ...send, ...follow })).code,
@@ -596,15 +652,34 @@ test(
       assert.ok(sent.text.includes(optOut) && sent.html.includes(optOut));
     mail.forEach(checkSignature);
     assert.equal(mail[1].inReplyTo, "message-1");
+    assert.equal(tests.length,3);
+    for(const [index,test] of tests.entries()){
+      const real=mail[index===2?1:0];
+      assert.equal(test.html,real.html);
+      assert.equal(test.text,real.text);
+      assert.equal(test.subject,"[TEST LBMEDIA] "+real.subject);
+      assert.equal(JSON.stringify(test.attachments),JSON.stringify(real.attachments));
+      for(const field of ["cc","bcc","references","inReplyTo","headers"]) assert.equal(test[field],undefined);
+    }
     assert.equal((await loadData(id, ops[1])).messages.length, 2);
     await run(1, "track", { status: "stopped" });
     const glacier = { confirmedRecipientEmail: w[2].recipient };
+    const fault = test=>run(2,"send",{...glacier,test});
+    assert.equal((await fault(prepare)).code,409);
     assert.equal((await run(2, "send", glacier)).code, 409);
     assert.equal(mailCalls, 2);
     await query(
       "select qualify_prospection_stop(company_id,null,'silent',null,id) from prospection_stops where reason='unknown'",
     );
     await run(1, "track", { status: "follow_up" });
+    const prior=await loadData(id,ops[2]);
+    testFault="archive";
+    assert.equal((await fault(confirm(await fault(prepare)))).code,502);
+    assert.equal((await fault(prepare)).code,409);
+    assert.equal((await query("select status from commercial_email_tests where prospection_id=$1",[prior.row.id]))[0].status,"uncertain");
+    assert.deepEqual(await loadData(id,ops[2]),prior);
+    testFault="";
+
     fail = "uncertain";
     assert.equal((await run(2, "send", glacier)).code, 502);
     assert.equal((await run(2, "send", glacier)).code, 409);

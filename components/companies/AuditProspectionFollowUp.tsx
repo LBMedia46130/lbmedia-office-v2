@@ -1,4 +1,5 @@
 "use client";
+import { CommercialTestButton } from "@/components/companies/CommercialTest";
 import CommercialEmailPreview from "@/components/companies/CommercialEmailPreview";
 
 
@@ -950,6 +951,16 @@ export default function AuditProspectionFollowUp({
                   le serveur SMTP.
                 </p>
 
+                <CommercialTestButton
+                  url={dot?.url ?? "/api/audit-prospections/"+prospectionId+"/follow-up/send"}
+                  disabled={isSending || isGenerating || !generatedFollowUp.subject.trim() ||
+                    !generatedFollowUp.emailContent.trim() || !generatedFollowUp.recipientEmail?.trim()}
+                  payload={{
+                    ...(dot ? {action:"sendFollow",revision:dot.revision,number:generatedFollowUp.number,
+                      previousMessageId:generatedFollowUp.previousMessageId} : {}),
+                    confirmedRecipientEmail:generatedFollowUp.recipientEmail?.trim(),
+                    subject:generatedFollowUp.subject.trim(), emailContent:generatedFollowUp.emailContent.trim(),
+                  }} />
                 <button
                   type="button"
                   onClick={
