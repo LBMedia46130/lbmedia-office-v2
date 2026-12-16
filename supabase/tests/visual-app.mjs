@@ -55,6 +55,11 @@ function fixture({ uploadFails, rpcError, noGeneratedImage, hasKey = true, group
     '@/lib/linkedin-workflow': {
       LinkedInWorkflowError: class extends Error {},
       linkedInVisualContext: async () => ({ locked: false, revisions: { facebook: 0, linkedin: 2 } }),
+      editLinkedIn: async (publication, values, revision) => {
+        assert.equal(revision, 2);
+        calls.push({type:'individual-swap'});
+        return Object.assign(publication, values);
+      },
       linkedInRpc: async (name, args) => {
         assert.equal(name, 'update_linkedin_shared_visual');
         assert.equal(args.p_expected_revisions.linkedin, 2);
@@ -152,4 +157,19 @@ test('une génération vide, un échec du stockage et un conflit préservent les
     assert.deepEqual(f.calls.map(call => call.type), calls);
     assert.ok([f.news, ...f.publications].every(row => row.image_url === priorUrl));
   }
+});
+
+test('Le remplacement du visuel d’une relance reste indépendant de la source', async () => {
+  const f = fixture({ hasKey: false });
+  const relance = f.publications.find(p => p.channel === 'linkedin');
+  Object.assign(relance, {news_id:null,source_publication_id:'source',linkedin_revision:2});
+  const source = Object.freeze({...relance,id:'source',status:'published',source_publication_id:null,news_id:f.news.id});
+  f.publications.push(source);
+  const response = await f.postPublication(upload(png), context('linkedin'));
+  assert.equal(response.status, 200);
+  assert.deepEqual(f.calls.map(c=>c.type), ['upload','individual-swap']);
+  assert.notEqual(relance.image_url,priorUrl);
+  assert.equal(source.image_url,priorUrl);
+  assert.equal(f.publications[0].image_url,priorUrl);
+  assert.equal(f.news.image_url,priorUrl);
 });

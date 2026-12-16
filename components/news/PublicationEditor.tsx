@@ -1,6 +1,8 @@
 "use client";
 import { scheduledBlock, type DeliveryLocks } from "@/lib/delivery-status";
 import DeliveryWarning from "@/components/news/DeliveryWarning";
+import LinkedInFollowUps from "@/components/news/LinkedInFollowUps";
+import { parisInput, parisInstant } from "@/lib/linkedin-paris";
 import LinkedInHistoryPanel from "@/components/news/LinkedInHistoryPanel";
 import type { LinkedInHistory } from "@/lib/linkedin-contract";
 
@@ -83,6 +85,7 @@ export default function PublicationEditor({
   facebookManualBlock,
 }: PublicationEditorProps) {
   const router = useRouter();
+  const [confirmedSchedule, setConfirmedSchedule] = useState(publication.scheduled_at);
   const [revision, setRevision] = useState(publication.linkedin_revision);
   const [linkedInHistory, setLinkedInHistory] = useState<LinkedInHistory | null>(null);
   const [historyRefresh, setHistoryRefresh] = useState(0);
@@ -113,7 +116,7 @@ export default function PublicationEditor({
     scheduledAt,
     setScheduledAt,
   ] = useState(
-    toLocalDateTimeValue(
+    publication.source_publication_id ? parisInput(publication.scheduled_at) : toLocalDateTimeValue(
       publication.scheduled_at
     )
   );
@@ -316,7 +319,7 @@ export default function PublicationEditor({
       status: nextStatus,
       scheduled_at:
         nextStatus === "scheduled"
-          ? toIsoDateTime(
+          ? publication.source_publication_id ? parisInstant(nextScheduledAt ?? "") : toIsoDateTime(
               nextScheduledAt ?? ""
             )
           : null,
@@ -549,7 +552,7 @@ export default function PublicationEditor({
       setMessage(
         scheduledBlock(saved, locks) ? "Date enregistrée. Diffusion automatique bloquée dans Office." :
         `${label} planifié pour le ${formatDateTime(
-          scheduledAt
+          publication.source_publication_id ? saved.scheduled_at ?? scheduledAt : scheduledAt
         )}.`
       );
     } catch (scheduleError) {
@@ -1001,7 +1004,7 @@ export default function PublicationEditor({
   }
 
   async function generateFollowUp() {
-    if (channel !== "linkedin") {
+    if (channel !== "linkedin" || isBusy) {
       return;
     }
 
@@ -1033,16 +1036,16 @@ export default function PublicationEditor({
     setError(null);
 
     try {
-      await updatePublication(
-        status,
-        scheduledAt
-      );
+      const expectedRevision = status === "published"
+        ? revision
+        : (await updatePublication(status, scheduledAt)).linkedin_revision;
 
       const response =
         await fetch(
           `/api/publications/${publication.id}/generate-follow-up`,
           {
             method: "POST",
+            headers: expectedRevision == null ? {} : { "X-LinkedIn-Revision": String(expectedRevision) },
           }
         );
 
@@ -1059,13 +1062,13 @@ export default function PublicationEditor({
         );
       }
 
-      if (
-        result.publication
-      ) {
-        syncFields(
-          result.publication
-        );
+      if (result.preview) {
+        setFollowUpText(result.follow_up_text);
+        setMessage("Relance prête à copier. Elle ne sera pas enregistrée sur le post déjà publié.");
+        return;
       }
+
+      if (result.publication) syncFields(result.publication);
 
       setMessage(
         followUpText
@@ -1484,6 +1487,7 @@ export default function PublicationEditor({
     if (lastSynced.current === updatedPublication) return;
     lastSynced.current = updatedPublication;
     if (persisted) onPublicationSaved?.(updatedPublication);
+    setConfirmedSchedule(updatedPublication.scheduled_at);
     setRevision(updatedPublication.linkedin_revision);
     setHistoryRefresh(n => n + 1);
     setBrief(updatedPublication.brief ?? "");
@@ -1503,7 +1507,7 @@ export default function PublicationEditor({
     );
 
     setScheduledAt(
-      toLocalDateTimeValue(
+      updatedPublication.source_publication_id ? parisInput(updatedPublication.scheduled_at) : toLocalDateTimeValue(
         updatedPublication.scheduled_at
       )
     );
@@ -1591,11 +1595,12 @@ export default function PublicationEditor({
     isPublishingLinkedIn ||
     isMarkingPublished || linkedInBlocked;
 
+  const displayedSchedule = publication.source_publication_id ? confirmedSchedule ?? scheduledAt : scheduledAt;
   const canEdit =
     status !== "published" && !linkedInBlocked;
 
   const canPlan =
-    status === "ready" && !linkedInBlocked;
+    (status === "ready" || (Boolean(publication.source_publication_id) && status === "scheduled")) && !linkedInBlocked;
 
   const theme =
     getChannelTheme(
@@ -1648,11 +1653,11 @@ export default function PublicationEditor({
         </div>
       </div>
 
-      <div className="p-5">
+      <div className={channel === "linkedin" ? "p-3 sm:p-5" : "p-5"}>
         {channel === "linkedin" && <LinkedInHistoryPanel id={publication.id} revision={revision} status={status}
           refreshKey={historyRefresh} onHistory={setLinkedInHistory} onPublication={syncFields}
           onReload={() => { if (window.confirm("Recharger les données serveur ? Les modifications non enregistrées de cet éditeur seront remplacées.")) router.refresh(); }}
-          disabled={isSaving || isPublishingLinkedIn || isChangingStatus} />}
+          disabled={isSaving || isPublishingLinkedIn || isChangingStatus || isGeneratingFollowUp} />}
         <DeliveryWarning reason={reason} />
         {status === "ready" && channel === "facebook" && facebookManualBlock ? (
           <StatusPanel tone="amber" title="Facebook · publication indisponible" description={facebookManualBlock} />
@@ -1664,16 +1669,14 @@ export default function PublicationEditor({
           />
         ) : null}
 
-        {reason && scheduledAt && <p className="mb-4 text-sm text-slate-700">Date conservée · {formatDateTime(scheduledAt)}</p>}
+        {reason && scheduledAt && <p className="mb-4 text-sm text-slate-700">Date conservée · {formatDateTime(displayedSchedule)}</p>}
         {status === "scheduled" && !reason ? (
           <StatusPanel
             tone="cyan"
             title="Publication planifiée"
             description={
               scheduledAt
-                ? `Prévue le ${formatDateTime(
-                    scheduledAt
-                  )}.`
+                ? `Prévue le ${formatDateTime(displayedSchedule)}.`
                 : "Une date de publication doit être définie."
             }
           />
@@ -1734,7 +1737,7 @@ export default function PublicationEditor({
         {canPlan ? (
           <section className="mb-5 rounded-2xl border border-cyan-200 bg-cyan-50/60 p-5">
             <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-100 text-cyan-700">
+              <div className={`${publication.source_publication_id ? "hidden sm:flex" : "flex"} h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-100 text-cyan-700`}>
                 <CalendarIcon />
               </div>
 
@@ -1744,12 +1747,13 @@ export default function PublicationEditor({
                 </p>
 
                 <label className="mt-1 block text-sm font-bold text-slate-900">
-                  Date et heure de publication
+                  Date et heure de publication{publication.source_publication_id && " (Europe/Paris)"}
                 </label>
 
                 <div className="mt-3 flex flex-wrap gap-3">
                   <input
                     type="datetime-local"
+                    aria-label={publication.source_publication_id ? "Date et heure de publication (Europe/Paris)" : "Date et heure de publication"}
                     value={
                       scheduledAt
                     }
@@ -1759,7 +1763,7 @@ export default function PublicationEditor({
                       )
                     }
                     disabled={isBusy}
-                    className="min-w-64 flex-1 rounded-xl border border-cyan-200 bg-white px-4 py-3 text-sm text-slate-950 outline-none transition focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100 disabled:opacity-50"
+                    className={`${publication.source_publication_id ? "min-w-0 w-full sm:min-w-64 sm:flex-1" : "min-w-64 flex-1"} rounded-xl border border-cyan-200 bg-white px-4 py-3 text-sm text-slate-950 outline-none transition focus:border-cyan-500 focus:ring-4 focus:ring-cyan-100 disabled:opacity-50`}
                   />
 
                   <button
@@ -1775,7 +1779,7 @@ export default function PublicationEditor({
                   >
                     {isChangingStatus
                       ? "Planification..."
-                      : "Planifier"}
+                      : status === "scheduled" ? "Déplacer la programmation" : "Planifier"}
                   </button>
                 </div>
               </div>
@@ -1910,7 +1914,7 @@ export default function PublicationEditor({
                 </button>
               ) : null}
 
-              {status === "draft" ? (
+              {status === "draft" && !publication.source_publication_id ? (
                 <button
                   type="button"
                   onClick={
@@ -2019,7 +2023,7 @@ export default function PublicationEditor({
         ) : null}
 
         <section
-          className={`mt-5 rounded-2xl border p-5 ${theme.content}`}
+          className={`mt-5 rounded-2xl border ${channel === "linkedin" ? "p-3 sm:p-5" : "p-5"} ${theme.content}`}
         >
           <div className="mb-5">
             <p
@@ -2207,7 +2211,7 @@ export default function PublicationEditor({
                     }
                     placeholder="https://..."
                     disabled={
-                      !canEdit ||
+                      Boolean(publication.source_publication_id) || !canEdit ||
                       isBusy
                     }
                     tone={
@@ -2216,15 +2220,15 @@ export default function PublicationEditor({
                   />
                 </div>
 
-                <div className="rounded-2xl border border-sky-200 bg-white p-5">
+                <div className="-mx-3 rounded-2xl border border-sky-200 bg-white p-3 sm:mx-0 sm:p-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <p className="text-xs font-bold uppercase tracking-[0.16em] text-sky-600">
-                        Relance LinkedIn
+                        Relances LinkedIn
                       </p>
 
                       <h5 className="mt-1 text-base font-bold text-slate-950">
-                        Phrase de relance
+                        Commentaire de relance
                       </h5>
 
                       <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">
@@ -2243,8 +2247,8 @@ export default function PublicationEditor({
                           className="rounded-xl border border-sky-200 bg-white px-4 py-2.5 text-sm font-semibold text-sky-700 transition hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {isFollowUpCopied
-                            ? "Copiée ✓"
-                            : "Copier la relance"}
+                            ? "Copié ✓"
+                            : "Copier le commentaire"}
                         </button>
                       ) : null}
 
@@ -2261,16 +2265,14 @@ export default function PublicationEditor({
                       >
                         {isGeneratingFollowUp
                           ? "Génération de la relance..."
-                          : followUpText
-                            ? "Régénérer la relance"
-                            : "Générer la relance"}
+                          : "Générer un commentaire de relance"}
                       </button>
                     </div>
                   </div>
 
                   <div className="mt-4">
                     <TextArea
-                      label="Texte de relance"
+                      label="Texte du commentaire"
                       value={followUpText}
                       onChange={(
                         value
@@ -2283,15 +2285,14 @@ export default function PublicationEditor({
                         );
                       }}
                       rows={3}
-                      disabled={
-                        !canEdit ||
-                        isBusy
-                      }
+                      disabled={isBusy}
                       tone={
                         theme.fieldTone
                       }
                     />
                   </div>
+                  {publication.news_id && <LinkedInFollowUps key={publication.id} id={publication.id}
+                    revision={revision} published={status === "published"} disabled={isBusy || linkedInHistory?.mode !== "transactional"} />}
                 </div>
               </>
             ) : null}

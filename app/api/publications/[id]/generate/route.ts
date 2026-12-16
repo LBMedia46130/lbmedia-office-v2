@@ -569,6 +569,7 @@ export async function POST(
     );
   }
 
+  if (publication.source_publication_id) return NextResponse.json({ success: false, message: "Prépare les relances depuis l’actualité source." }, { status: 409 });
   try { await assertLinkedInEditable(publication); } catch (error) {
     return NextResponse.json({ success: false, message: error instanceof Error ? error.message : "Parcours LinkedIn indisponible." }, { status: 409 });
   }

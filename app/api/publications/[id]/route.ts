@@ -118,6 +118,12 @@ export async function PATCH(
 
   if (currentPublication.channel === "linkedin" && linkedInMode() === "paused") return NextResponse.json({ success: false, message: "Le parcours LinkedIn est suspendu." }, { status: 503 });
 
+  if (currentPublication.source_publication_id && (linkedInMode() !== "transactional" ||
+      (body.link_url !== undefined && body.link_url !== currentPublication.link_url) ||
+      /https?:\/\/|www\./i.test([body.content, body.hashtags].join(" ")))) {
+    return NextResponse.json({ success: false, message: "Conserve le lien de la relance dans le champ dédié et le texte sans URL." }, { status: 409 });
+  }
+
   const preparingFacebook = currentPublication.channel === "facebook" && body.prepare_facebook_publish === true;
   const preparationConflict = () => NextResponse.json(
     { success: false, message: "La publication Facebook a changé. Rechargez la fiche avant de poursuivre." },

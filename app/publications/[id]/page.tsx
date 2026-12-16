@@ -75,6 +75,9 @@ export default async function PublicationPage({
   const locks = deliveryLocks();
   const publication =
     data as Publication;
+  const source = publication.source_publication_id
+    ? await supabaseAdmin.from("publications").select("news_id").eq("id", publication.source_publication_id).maybeSingle()
+    : null;
 
   if (
     publication.news_id
@@ -188,7 +191,7 @@ export default async function PublicationPage({
           <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="text-3xl font-semibold tracking-tight text-slate-950">
-                Publication{" "}
+                {publication.source_publication_id ? "Relance" : "Publication"}{" "}
                 {
                   channelLabels[
                     publication.channel
@@ -197,11 +200,11 @@ export default async function PublicationPage({
               </h1>
 
               <p className="mt-2 text-sm leading-6 text-slate-600">
-                Publication indépendante.
-                Pénélope peut la rédiger,
-                puis tu peux la valider
-                et la planifier comme
-                les autres contenus.
+                {source?.data?.news_id ? (
+                  <Link className="font-semibold text-sky-700 underline" href={"/news/" + source.data.news_id + "?channel=linkedin"}>
+                    Revenir à l’actualité source
+                  </Link>
+                ) : "Publication indépendante. Pénélope peut la rédiger, puis tu peux la valider et la planifier comme les autres contenus."}
               </p>
             </div>
 

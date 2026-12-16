@@ -66,9 +66,15 @@ export async function linkedInVisualContext(publication: Pick<Publication, "id" 
 }
 
 export async function assertLinkedInEditable(publication: { id: string; channel: string; status: string }) {
+  if (publication.channel === "linkedin" && linkedInMode() === "transactional" && publication.status === "published") {
+    throw new LinkedInWorkflowError({ message: "LI_RESET_REQUIRED" });
+  }
+  await assertLinkedInAvailable(publication);
+}
+
+export async function assertLinkedInAvailable(publication: { id: string; channel: string }) {
   if (publication.channel !== "linkedin" || linkedInMode() === "legacy") return;
   if (linkedInMode() === "paused") throw new LinkedInWorkflowError({ message: "LI_DISABLED" });
-  if (publication.status === "published") throw new LinkedInWorkflowError({ message: "LI_RESET_REQUIRED" });
   const { data, error } = await supabaseAdmin.from("linkedin_publication_attempts").select("id")
     .eq("publication_id", publication.id).in("state", ["reserved", "sending", "uncertain"]).limit(1);
   if (error) throw new LinkedInWorkflowError(error);

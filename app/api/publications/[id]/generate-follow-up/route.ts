@@ -1,4 +1,4 @@
-import { linkedInMode, editLinkedIn, assertLinkedInEditable, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
+import { linkedInMode, editLinkedIn, assertLinkedInAvailable, assertLinkedInEditable, LinkedInWorkflowError } from "@/lib/linkedin-workflow";
 import OpenAI from "openai";
 import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import { NextResponse } from "next/server";
@@ -23,7 +23,7 @@ const openai =
   });
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: RouteContext
 ) {
   const { id } =
@@ -53,7 +53,7 @@ export async function POST(
     } = await supabaseAdmin
       .from("publications")
       .select(
-        `id, channel, title, content, follow_up_text, status, ${linkedInMode() === "transactional" ? "linkedin_revision" : "id"}`
+        `id, channel, title, content, follow_up_text, status, news_id, link_url, ${linkedInMode() === "transactional" ? "linkedin_revision" : "id"}`
       )
       .eq("id", id)
       .maybeSingle();
@@ -78,8 +78,6 @@ export async function POST(
         }
       );
     }
-
-    await assertLinkedInEditable(publication);
 
     if (
       publication.channel !==
@@ -110,6 +108,27 @@ export async function POST(
           status: 400,
         }
       );
+    }
+
+    const preview = publication.status === "published";
+    const expectedRevision = request.headers.get("X-LinkedIn-Revision");
+    if (expectedRevision !== null && linkedInMode() === "transactional" &&
+        (!("linkedin_revision" in publication) || expectedRevision !== String(publication.linkedin_revision))) {
+      throw new LinkedInWorkflowError({ message: "LI_STALE_REVISION" });
+    }
+    let articleUrl: string | null = null;
+    if (preview) {
+      await assertLinkedInAvailable(publication);
+      if (publication.news_id) {
+        const { getWordPressArticleLink } = await import("@/lib/wordpress-article-link");
+        const link = await getWordPressArticleLink(publication.news_id);
+        if (link?.kind === "public") articleUrl = link.url;
+      }
+      if (!articleUrl && /^https?:\/\/\S+$/i.test(publication.link_url ?? "")) {
+        articleUrl = publication.link_url;
+      }
+    } else {
+      await assertLinkedInEditable(publication);
     }
 
     const lbmediaContext =
@@ -144,7 +163,8 @@ RÈGLES GÉNÉRALES
 - ne commence pas par "Petit rappel", "Pour rappel" ou une formulation artificielle de ce type ;
 - pas de hashtags ;
 - pas d'émojis sauf s'ils sont réellement utiles ;
-- pas de lien ;
+- reste sur le sujet précis du post et de son titre ;
+- pas de lien dans ta réponse, le lien public éventuel sera ajouté séparément ;
 - pas de formule commerciale agressive ;
 - évite les banalités du type "Et vous, qu'en pensez-vous ?" si une question plus précise peut être formulée ;
 - reste cohérent avec le style éditorial LBMedia.
@@ -237,6 +257,15 @@ Si le sujet concerne la radio, n'invente aucune fréquence, aucun nombre de spot
       );
     }
 
+    // Une relance en commentaire ne modifie jamais la publication diffusée.
+    if (preview) {
+      return NextResponse.json({
+        success: true,
+        preview: true,
+        follow_up_text: articleUrl ? `${followUpText}\n\n${articleUrl}` : followUpText,
+      });
+    }
+
     const {
       data:
         updatedPublication,
@@ -283,20 +312,14 @@ Si le sujet concerne la radio, n'invente aucune fréquence, aucun nombre de spot
     const unavailable = unavailableOpenAIModel(error, openAIModels.followUp);
     if (unavailable) return unavailable;
     if (error instanceof LinkedInWorkflowError) return NextResponse.json({ success: false, message: error.message }, { status: 409 });
-    console.error(
-      "LinkedIn follow-up generation error:",
-      error
-    );
+    console.error("Échec du commentaire LinkedIn", error instanceof Error ? error.name : "Erreur inconnue");
 
     return NextResponse.json(
       {
         success: false,
         message:
           "Pénélope n'a pas pu générer la relance LinkedIn.",
-        error:
-          error instanceof Error
-            ? error.message
-            : "Erreur inconnue",
+        error: "Génération indisponible.",
       },
       {
         status: 500,

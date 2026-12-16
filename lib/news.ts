@@ -79,6 +79,7 @@ export type PublicationStatus =
   (typeof publicationStatuses)[number];
 
 export type Publication = {
+  source_publication_id?: string | null;
   id: string;
   linkedin_revision?: number;
   news_id: string | null;

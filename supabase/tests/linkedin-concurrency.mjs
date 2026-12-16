@@ -109,7 +109,7 @@ export async function runConcurrencyChecks({Client,database,admin,baseline,fixtu
       await admin.query(`DROP DATABASE IF EXISTS ${restoredDatabase}`);
       await fs.unlink(backupFile).catch(()=>{});await fs.rmdir(backupDir);
     }
-    await fs.writeFile(new URL('./NATIVE_RESULTS.json',import.meta.url),JSON.stringify(metrics,null,2)+'\n');
+    if (process.env.LBMEDIA_WRITE_METRICS !== '0') await fs.writeFile(new URL('./NATIVE_RESULTS.json',import.meta.url),JSON.stringify(metrics,null,2)+'\n');
     console.log('REAL MULTI-CONNECTION CHECKS',JSON.stringify(metrics));
   } finally {await a.query('ROLLBACK');await b.query('ROLLBACK');await a.end();await b.end();}
 }

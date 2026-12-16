@@ -306,6 +306,8 @@ try {
     const { runConcurrencyChecks } = await import('./linkedin-concurrency.mjs');
     await runConcurrencyChecks({ Client, database:nativeDatabase, admin:nativeClient, baseline:nativeBaseline, fixtureSchema });
   }
+  const { followupChecks } = await import('./linkedin-followups-sql.mjs');
+  await followupChecks({db, rpc, one, actor, check, fails, Client, database:nativeDatabase});
   console.log(`RESULT: ${checks} groups passed in isolated PostgreSQL. No production connection or publication.`);
 } catch (error) {
   console.error('FAIL', error.message, error.where ?? '');

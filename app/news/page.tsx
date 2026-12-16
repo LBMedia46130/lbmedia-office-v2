@@ -10,6 +10,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 export const dynamic = "force-dynamic";
 
 type StandalonePublication = {
+  source_publication_id: string | null;
   id: string;
   title: string | null;
   content: string;
@@ -37,6 +38,7 @@ export default async function NewsPage() {
       .from("publications")
       .select(`
         id,
+        source_publication_id,
         title,
         content,
         channel,
@@ -407,6 +409,7 @@ function PostCard({
       <div className="flex items-start justify-between gap-6 pl-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-3">
+            {post.source_publication_id && <span className="text-xs font-bold text-sky-800">Relance LinkedIn</span>}
             <ChannelBadge
               channel={
                 post.channel

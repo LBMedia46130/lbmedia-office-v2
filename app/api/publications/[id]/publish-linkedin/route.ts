@@ -323,6 +323,7 @@ export async function POST(
       .select(`
         id,
         news_id,
+        source_publication_id,
         channel,
         content,
         link_url,
@@ -352,6 +353,7 @@ export async function POST(
       );
     }
 
+    if (publication?.source_publication_id) return NextResponse.json({ success: false, blocked: true, message: "Le parcours LinkedIn sécurisé est requis." }, { status: 409 });
     if (!publication) {
       return NextResponse.json(
         {

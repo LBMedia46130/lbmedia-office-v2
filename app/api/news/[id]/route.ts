@@ -406,6 +406,9 @@ export async function DELETE(
       .delete()
       .eq("news_id", id);
 
+  if (publicationsError?.code === "23503" && publicationsError.message.includes("publications_source_fk")) {
+    return NextResponse.json({ success: false, message: "Suppression impossible. Des relances LinkedIn sont rattachées à cette actualité." }, { status: 409 });
+  }
   if (publicationsError) {
     return NextResponse.json(
       {

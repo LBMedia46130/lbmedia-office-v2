@@ -13,6 +13,19 @@ export async function publishTransactionalLinkedIn(request: Request, id: string,
     (actor.source === "scheduler" && (typeof body.scheduled_at !== "string" || !Number.isFinite(Date.parse(body.scheduled_at))))) {
     return NextResponse.json({ success: false, message: "Révision et identifiant de tentative obligatoires." }, { status: 400 });
   }
+  // Contrôle avant réservation, pour les envois manuels comme programmés.
+  const source = await supabaseAdmin.from("publications").select("source_publication_id,content,hashtags,link_url,linkedin_revision")
+    .eq("id", id).eq("channel", "linkedin").maybeSingle();
+  if (source.error || !source.data || (source.data.source_publication_id && source.data.linkedin_revision !== body.revision)) {
+    return NextResponse.json({ success: false, blocked: true, message: "Recharge la publication avant de poursuivre." }, { status: 409 });
+  }
+  const row = source.data;
+  if (row.source_publication_id) {
+    const { checkFollowupDelivery } = await import("@/lib/linkedin-followups");
+    const valid = await checkFollowupDelivery(row.source_publication_id, row.link_url, [row.content, row.hashtags].join(" ")).catch(() => false);
+    if (!valid) return NextResponse.json({ success: false, blocked: true,
+      message: "Vérifie le lien public WordPress de la relance et retire toute URL du texte." }, { status: 409 });
+  }
   const signal = AbortSignal.timeout(45_000);
   const result = await deliverLinkedIn({ publicationId: id, revision: body.revision, requestId: body.request_id,
     source: actor.source, actorId: actor.userId, scheduledAt: actor.source === "scheduler" ? body.scheduled_at as string : null }, {

@@ -17,6 +17,7 @@ export const revalidate = 0;
 
 type PlanningPublication = {
   id: string;
+  source_publication_id: string | null;
   news_id: string | null;
   channel: PublicationChannel;
   title: string | null;
@@ -249,6 +250,7 @@ export default async function PlanningPage() {
       .select(`
         id,
         news_id,
+        source_publication_id,
         channel,
         title,
         status,
@@ -954,7 +956,7 @@ function PublicationRow({
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-slate-950">
               {
-                channelLabels[
+                publication.source_publication_id ? "Relance LinkedIn" : channelLabels[
                   publication.channel
                 ]
               }
