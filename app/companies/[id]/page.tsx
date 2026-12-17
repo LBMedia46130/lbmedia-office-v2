@@ -1,3 +1,4 @@
+import CompanyAuditPanel from "@/components/companies/CompanyAuditPanel";
 import { TestHistory } from "@/components/companies/CommercialTest";
 import SalesHistory from "@/components/companies/SalesHistory";
 import Link from "next/link";
@@ -43,12 +44,13 @@ import {
 export const dynamic =
   "force-dynamic";
 type CompanyPageProps = {
+  searchParams: Promise<{auditId?: string; view?: string}>;
   params: Promise<{
     id: string;
   }>;
 };
 export default async function CompanyPage({
-  params,
+  params, searchParams,
 }: CompanyPageProps) {
   const { id } =
     await params;
@@ -70,35 +72,38 @@ export default async function CompanyPage({
       id
     ),
   ]);
-  const latestAudit =
-    websiteAudits[0] ??
-    null;
+  const {auditId, view} = await searchParams;
+  const selectedAudit = auditId ? websiteAudits.find(item => item.id === auditId) : websiteAudits[0];
+  if (auditId && !selectedAudit) notFound();
   const [
-    latestProspection,
-    latestFullAudit,
-  ] = latestAudit
+    selectedProspection,
+    selectedFullAudit,
+  ] = selectedAudit
     ? await Promise.all([
         getAuditProspectionByAuditId(
-          latestAudit.id
+          selectedAudit.id
         ),
         getWebsiteAuditById(
-          latestAudit.id
+          selectedAudit.id
         ),
       ])
     : [
         null,
         null,
       ];
+  if (selectedAudit && (!selectedFullAudit || selectedFullAudit.company_id !== id ||
+      (selectedProspection && (selectedProspection.company_id !== id || selectedProspection.website_audit_id !== selectedAudit.id)))) notFound();
+  const preview = "/api/audit-prospections/" + selectedProspection?.id + "/preview-pdf?kind=";
   const [
     prospectionMessages,
     nextFollowUpNumber,
-  ] = latestProspection
+  ] = selectedProspection
     ? await Promise.all([
         getAuditProspectionMessages(
-          latestProspection.id
+          selectedProspection.id
         ),
         getNextFollowUpSequenceNumber(
-          latestProspection.id
+          selectedProspection.id
         ),
       ])
     : [
@@ -116,9 +121,9 @@ export default async function CompanyPage({
       ) ?? null;
 
   const commercialDiagnosis =
-    latestFullAudit
+    selectedFullAudit
       ? getWebsiteAuditCommercialDiagnosis(
-          latestFullAudit
+          selectedFullAudit
         )
       : null;
   const recommendedProposalType =
@@ -155,16 +160,6 @@ export default async function CompanyPage({
     Boolean(
       company.notes?.trim()
     );
-  const auditUrl =
-    company.website
-      ? `/audit?companyId=${encodeURIComponent(
-          company.id
-        )}&url=${encodeURIComponent(
-          company.website
-        )}`
-      : `/audit?companyId=${encodeURIComponent(
-          company.id
-        )}`;
   return (
     <main className="min-h-screen bg-slate-50">
       <div className="mx-auto max-w-6xl px-6 py-10">
@@ -214,7 +209,7 @@ export default async function CompanyPage({
             />
           </div>
         </div>
-        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-8 text-slate-900 shadow-sm">
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-4 sm:p-8 text-slate-900 shadow-sm">
           <div className="border-b border-slate-200 pb-6">
             <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-600">
               Fiche entreprise
@@ -314,190 +309,66 @@ export default async function CompanyPage({
               />
             </div>
           </div>
-          <div className="mt-8 border-t border-slate-200 pt-8">
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-600">
-                      Audits de site
-                    </p>
-                    {websiteAudits.length >
-                    0 ? (
-                      <span className="rounded-full bg-blue-100 px-2.5 py-1 text-[11px] font-semibold text-blue-700">
-                        {
-                          websiteAudits.length
-                        }{" "}
-                        {websiteAudits.length >
-                        1
-                          ? "audits"
-                          : "audit"}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Historique des
-                    analyses du site
-                    internet de
-                    l’entreprise.
-                  </p>
+          <CompanyAuditPanel key={company.id} companyId={company.id} website={company.website}
+            audits={websiteAudits} selected={selectedAudit?.id} initialOpen={!!auditId} commercial={view === "prospection"}
+            proposal={selectedProspection?.attachment_url ? preview + (selectedProspection.sent_at ? "stored-proposal" : "proposal") : undefined}
+            sentProposal={selectedProspection?.sent_attachment_url ? preview+"sent-proposal" : undefined}
+            results={selectedAudit && selectedFullAudit && <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-slate-900 p-5 text-white">
+                <div className="min-w-0 basis-full sm:flex-1">
+                  <p className="break-all font-semibold">{selectedAudit.website_url}</p>
+                  <p className="mt-1 text-xs text-slate-300">{selectedAudit.pages_analyzed} page{selectedAudit.pages_analyzed > 1 ? "s" : ""} · Grille {selectedAudit.scoring_version} · {selectedFullAudit.technical_platform_label || "Technologie non identifiée"}</p>
                 </div>
-                <Link
-                  href={auditUrl}
-                  className="inline-flex items-center justify-center rounded-xl border border-blue-200 bg-white px-4 py-2 text-sm font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-50"
-                >
-                  + Nouvel audit
-                </Link>
+                <span className="text-3xl font-bold">{selectedAudit.global_score}<small className="text-sm text-blue-200"> /100</small></span>
               </div>
-              {latestAudit ? (
-                <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-5">
-                  <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <p className="text-sm font-semibold text-slate-900">
-                          Dernier audit
-                        </p>
-                        <span className="text-xs text-slate-400">
-                          {formatDateTime(
-                            latestAudit.created_at
-                          )}
-                        </span>
-                      </div>
-                      <a
-                        href={
-                          latestAudit.website_url
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 block truncate text-sm font-semibold text-blue-600 transition hover:text-blue-700"
-                      >
-                        {
-                          latestAudit.website_url
-                        }
-                      </a>
-                      <p className="mt-2 text-xs text-slate-400">
-                        {
-                          latestAudit.pages_analyzed
-                        }{" "}
-                        {latestAudit.pages_analyzed >
-                        1
-                          ? "pages analysées"
-                          : "page analysée"}{" "}
-                        · Scoring{" "}
-                        {
-                          latestAudit.scoring_version
-                        }
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center gap-4">
-                      <div className="text-right">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                          Score global
-                        </p>
-                        <p className="mt-1 text-3xl font-bold text-slate-900">
-                          {
-                            latestAudit.global_score
-                          }
-                          <span className="ml-1 text-sm font-medium text-slate-400">
-                            / 100
-                          </span>
-                        </p>
-                      </div>
-                      <Link
-                        href={`/companies/${company.id}/audits/${latestAudit.id}`}
-                        className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
-                      >
-                        Voir l’audit complet
-                      </Link>
-                    </div>
-                  </div>
-                  <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                    <MiniScore
+              <div className="grid grid-cols-2 gap-2 lg:grid-cols-5">
+                <MiniScore
                       label="Positionnement"
                       score={
-                        latestAudit.positioning_score
+                        selectedAudit.positioning_score
                       }
                     />
                     <MiniScore
                       label="Conversion"
                       score={
-                        latestAudit.conversion_score
+                        selectedAudit.conversion_score
                       }
                     />
                     <MiniScore
                       label="SEO"
                       score={
-                        latestAudit.seo_score
+                        selectedAudit.seo_score
                       }
                     />
                     <MiniScore
                       label="SEO local"
                       score={
-                        latestAudit.local_seo_score
+                        selectedAudit.local_seo_score
                       }
                     />
                     <MiniScore
                       label="GEO / IA"
                       score={
-                        latestAudit.geo_score
+                        selectedAudit.geo_score
                       }
                     />
-                  </div>
-                  {websiteAudits.length >
-                  1 ? (
-                    <p className="mt-4 text-xs text-slate-400">
-                      +
-                      {websiteAudits.length -
-                        1}{" "}
-                      audit
-                      {websiteAudits.length -
-                        1 >
-                      1
-                        ? "s"
-                        : ""}{" "}
-                      précédent
-                      {websiteAudits.length -
-                        1 >
-                      1
-                        ? "s"
-                        : ""}{" "}
-                      enregistré
-                      {websiteAudits.length -
-                        1 >
-                      1
-                        ? "s"
-                        : ""}
-                    </p>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="mt-5 rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-6 text-center">
-                  <p className="text-sm font-semibold text-slate-700">
-                    Aucun audit
-                    enregistré
-                  </p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Lancez le premier
-                    audit du site de
-                    cette entreprise.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-          {latestAudit ? (
-            <div className="mt-8 border-t border-slate-200 pt-8">
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-6">
+              </div>
+              <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{selectedFullAudit.summary}</p>
+              <p className="text-sm font-bold text-indigo-800">{commercialDiagnosis?.recommendation.label}</p>
+            </div>}>
+          {selectedAudit ? (
+            <div className="mt-4">
+              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-2 sm:p-6">
                 <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
                   <div>
                     <div className="flex flex-wrap items-center gap-3">
                       <p className="text-xs font-bold uppercase tracking-[0.18em] text-indigo-600">
                         Prospection après audit
                       </p>
-                      {latestProspection ? (
+                      {selectedProspection ? (
                         <ProspectionStatusBadge
                           status={
-                            latestProspection.status
+                            selectedProspection.status
                           }
                         />
                       ) : null}
@@ -510,10 +381,11 @@ export default async function CompanyPage({
                       Préparer une approche
                       commerciale personnalisée
                       à partir des points relevés
-                      dans le dernier audit.
+                      dans l’audit sélectionné.
+                      <strong className="mt-1 block break-all">{selectedAudit.website_url} · {formatDateTime(selectedAudit.created_at)}</strong>
                     </p>
                   </div>
-                  {latestProspection ? (
+                  {selectedProspection ? (
                     <div className="flex shrink-0 flex-col items-start gap-3 lg:items-end">
                       <div className="text-left lg:text-right">
                         <p className="text-sm font-semibold text-slate-800">
@@ -521,13 +393,13 @@ export default async function CompanyPage({
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
                           {formatDateTime(
-                            latestProspection.created_at
+                            selectedProspection.created_at
                           )}
                         </p>
                       </div>
                       <DeleteAuditProspectionButton
                         prospectionId={
-                          latestProspection.id
+                          selectedProspection.id
                         }
                       />
                     </div>
@@ -536,7 +408,7 @@ export default async function CompanyPage({
                       action={prepareAuditProspection.bind(
                         null,
                         company.id,
-                        latestAudit.id,
+                        selectedAudit.id,
                         company.email
                       )}
                     >
@@ -549,42 +421,42 @@ export default async function CompanyPage({
                     </form>
                   )}
                 </div>
-                {latestProspection ? (
+                {selectedProspection ? (
                   <>
                     <div className="mt-6 grid gap-4 border-t border-indigo-200 pt-5 sm:grid-cols-2">
                       <ProspectionInfo
                         label="Statut"
                         value={
                           getProspectionStatusLabel(
-                            latestProspection.status
+                            selectedProspection.status
                           )
                         }
                       />
                       <ProspectionInfo
                         label="Angle commercial interne"
                         value={
-                          latestProspection.sales_angle ||
+                          selectedProspection.sales_angle ||
                           "À définir"
                         }
                       />
                     </div>
-                    {latestProspection.email_content ? (
+                    {selectedProspection.email_content ? (
                       <AuditProspectionEditor
-                        isResend={latestProspection.status === "sent" || latestProspection.status === "follow_up"}
+                        isResend={selectedProspection.status === "sent" || selectedProspection.status === "follow_up"}
                         prospectionId={
-                          latestProspection.id
+                          selectedProspection.id
                         }
                         initialRecipientEmail={
-                          latestProspection.recipient_email ||
+                          selectedProspection.recipient_email ||
                           company.email ||
                           ""
                         }
                         initialSubject={
-                          latestProspection.subject ||
+                          selectedProspection.subject ||
                           ""
                         }
                         initialEmailContent={
-                          latestProspection.email_content
+                          selectedProspection.email_content
                         }
                       />
                     ) : (
@@ -603,68 +475,68 @@ export default async function CompanyPage({
                       </div>
                     )}
                     <AuditProspectionAssets
-                      hasBeenSent={Boolean(latestProspection.sent_at)}
+                      hasBeenSent={Boolean(selectedProspection.sent_at)}
                       prospectionId={
-                        latestProspection.id
+                        selectedProspection.id
                       }
                       proposalType={
-                        latestProspection.proposal_type ??
+                        selectedProspection.proposal_type ??
                         recommendedProposalType
                       }
                       initialBeforeImageUrl={
-                        latestProspection.before_image_url
+                        selectedProspection.before_image_url
                       }
                       initialAfterImageUrl={
-                        latestProspection.after_image_url
+                        selectedProspection.after_image_url
                       }
                       initialAttachmentUrl={
-                        latestProspection.attachment_url
+                        selectedProspection.attachment_url
                       }
                     />
                     <AuditProspectionSendButton
-                      key={latestProspection.id}
-                      auditPdfSource={latestFullAudit
-                        ? auditReportSource(latestProspection, company.name || "Entreprise", latestFullAudit)
+                      key={selectedProspection.id}
+                      auditPdfSource={selectedFullAudit
+                        ? auditReportSource(selectedProspection, company.name || "Entreprise", selectedFullAudit)
                         : null}
-                      proposalPdfSource={proposalPdfSource(latestProspection, company, latestFullAudit)}
+                      proposalPdfSource={proposalPdfSource(selectedProspection, company, selectedFullAudit)}
                       prospectionId={
-                        latestProspection.id
+                        selectedProspection.id
                       }
                       status={
-                        latestProspection.status
+                        selectedProspection.status
                       }
                       recipientEmail={
-                        latestProspection.recipient_email ||
+                        selectedProspection.recipient_email ||
                         company.email ||
                         null
                       }
                       attachmentUrl={
-                        latestProspection.attachment_url
+                        selectedProspection.attachment_url
                       }
                       sentAt={
-                        latestProspection.sent_at
+                        selectedProspection.sent_at
                       }
                     followUpAt={
-                        latestProspection.follow_up_at
+                        selectedProspection.follow_up_at
                       }
                       proposalType={
-                        latestProspection.proposal_type ??
+                        selectedProspection.proposal_type ??
                         recommendedProposalType
                       }
                     />
-                    <TestHistory key={latestProspection.id} id={latestProspection.id} />
+                    <TestHistory key={selectedProspection.id} id={selectedProspection.id} />
                     <AuditProspectionFollowUp
                       prospectionId={
-                        latestProspection.id
+                        selectedProspection.id
                       }
                       status={
-                        latestProspection.status
+                        selectedProspection.status
                       }
                       sentAt={
-                        latestProspection.sent_at
+                        selectedProspection.sent_at
                       }
                       followUpAt={
-                        latestProspection.follow_up_at
+                        selectedProspection.follow_up_at
                       }
                       nextFollowUpNumber={
                         nextFollowUpNumber
@@ -677,7 +549,7 @@ export default async function CompanyPage({
                     <div className="mt-5 rounded-xl border border-indigo-100 bg-white p-5">
                       <div>
                         <p className="text-sm font-semibold text-slate-800">
-                          {latestProspection.email_content
+                          {selectedProspection.email_content
                             ? "Besoin d’une autre proposition ?"
                             : "Générer une première proposition."}
                         </p>
@@ -695,13 +567,13 @@ export default async function CompanyPage({
                       <div className="mt-5">
                         <AuditProspectionGenerator
                           prospectionId={
-                            latestProspection.id
+                            selectedProspection.id
                           }
                           recommendedProposalType={
                             recommendedProposalType
                           }
                           currentProposalType={
-                            latestProspection.proposal_type
+                            selectedProspection.proposal_type
                           }
                         />
                       </div>
@@ -711,6 +583,7 @@ export default async function CompanyPage({
               </div>
             </div>
           ) : null}
+          </CompanyAuditPanel>
           {hasAdministrativeInfo ? (
             <div className="mt-8 border-t border-slate-200 pt-8">
               <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
@@ -901,7 +774,7 @@ function MiniScore({
   score: number;
 }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">
       <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
         {label}
       </p>
@@ -1007,7 +880,7 @@ function formatDateTime(
       dateStyle:
         "short",
       timeStyle:
-        "short",
+        "short", timeZone: "Europe/Paris",
     }
   ).format(date);
 }

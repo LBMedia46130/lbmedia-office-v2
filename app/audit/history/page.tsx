@@ -1,7 +1,9 @@
 "use client";
 
+import AuditTable, {auditRowClass} from "@/components/companies/AuditTable";
+import AttachAudit from "@/components/companies/AttachAudit";
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 
 type AuditStatus = "to_process" | "sent" | "followed_up" | "completed";
 
@@ -52,14 +54,7 @@ export default function AuditHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  async function loadAudits(
-    targetPage = page,
-    targetSearch = search,
-    targetStatus = status
-  ) {
-    setLoading(true);
-    setError(null);
-
+  const loadAudits = useCallback(async (targetPage: number, targetSearch: string, targetStatus: string, signal?: AbortSignal) => {
     try {
       const params = new URLSearchParams({
         page: String(targetPage),
@@ -77,7 +72,7 @@ export default function AuditHistoryPage() {
       const response = await fetch(
         `/api/audit/history?${params.toString()}`,
         {
-          cache: "no-store",
+          cache: "no-store", signal,
         }
       );
 
@@ -89,6 +84,8 @@ export default function AuditHistoryPage() {
         );
       }
 
+      if (signal?.aborted) return;
+      setError(null);
       setAudits(Array.isArray(data.audits) ? data.audits : []);
       setCompanies(Array.isArray(data.companies) ? data.companies : []);
 
@@ -101,19 +98,22 @@ export default function AuditHistoryPage() {
         }
       );
     } catch (loadError) {
+      if (signal?.aborted) return;
       setError(
         loadError instanceof Error
           ? loadError.message
           : "Impossible de charger l’historique."
       );
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    void loadAudits(page, search, status);
-  }, [page, search, status]);
+    const controller = new AbortController();
+    queueMicrotask(() => void loadAudits(page, search, status, controller.signal));
+    return () => controller.abort();
+  }, [page, search, status,loadAudits]);
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -341,38 +341,9 @@ export default function AuditHistoryPage() {
           {!loading && audits.length > 0 ? (
             <div className="mt-6 overflow-hidden rounded-xl border border-slate-200">
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200">
-                  <thead className="bg-slate-50">
-                    <tr>
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Date
-                      </th>
-
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Site
-                      </th>
-
-                      <th className="px-4 py-3 text-center text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Score
-                      </th>
-
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Entreprise
-                      </th>
-
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Statut
-                      </th>
-
-                      <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-
-                  <tbody className="divide-y divide-slate-100 bg-white">
+                <AuditTable>
                     {audits.map((audit) => (
-                      <tr key={audit.id} className="align-top">
+                      <tr key={audit.id} className={auditRowClass}>
                         <td className="whitespace-nowrap px-4 py-4 text-sm text-slate-600">
                           {new Intl.DateTimeFormat("fr-FR", {
                             dateStyle: "short",
@@ -428,21 +399,11 @@ export default function AuditHistoryPage() {
 
                         <td className="px-4 py-4">
                           <div className="flex justify-end gap-2">
-                            {audit.company_id ? (
-                              <Link
-                                href={`/companies/${audit.company_id}/audits/${audit.id}`}
-                                className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
-                              >
-                                Voir l’audit
-                              </Link>
-                            ) : (
-                              <span
-                                title="Cet audit n’est rattaché à aucune entreprise"
-                                className="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-400"
-                              >
-                                Voir l’audit
-                              </span>
-                            )}
+                            <Link href={audit.company_id ? `/companies/${audit.company_id}?auditId=${audit.id}#audits` : `/audit/${audit.id}`}
+                              className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-100">
+                              Voir l’audit
+                            </Link>
+                            {!audit.company_id && <AttachAudit auditId={audit.id} refresh={() => loadAudits(page,search,status)} />}
 
                             <button
                               type="button"
@@ -455,8 +416,7 @@ export default function AuditHistoryPage() {
                         </td>
                       </tr>
                     ))}
-                  </tbody>
-                </table>
+                  </AuditTable>
               </div>
             </div>
           ) : null}

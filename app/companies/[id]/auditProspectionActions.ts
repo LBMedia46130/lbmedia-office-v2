@@ -1,4 +1,6 @@
 "use server";
+import { officeUser } from "@/lib/office-sales-user";
+import { getWebsiteAuditById } from "@/lib/website-audits";
 
 import {
   revalidatePath,
@@ -13,6 +15,7 @@ export async function prepareAuditProspection(
   websiteAuditId: string,
   recipientEmail: string | null
 ) {
+  if (!await officeUser() || !await getWebsiteAuditById(websiteAuditId,companyId)) throw new Error("Audit inaccessible.");
   await createAuditProspection({
     companyId,
     websiteAuditId,

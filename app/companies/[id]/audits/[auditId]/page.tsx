@@ -21,6 +21,7 @@ export const dynamic =
   "force-dynamic";
 
 type AuditPageProps = {
+  searchParams: Promise<{embedded?: string}>;
   params: Promise<{
     id: string;
     auditId: string;
@@ -39,8 +40,9 @@ type TechnicalFeasibility =
   | "migration_recommended";
 
 export default async function AuditDetailPage({
-  params,
+  params, searchParams,
 }: AuditPageProps) {
+  const embedded = (await searchParams).embedded === "1";
   const {
     id,
     auditId,
@@ -153,7 +155,16 @@ export default async function AuditDetailPage({
         }
       `}</style>
 
+      {embedded && <style>{`
+        body > div:has(.audit-print-root) > :not(:has(.audit-print-root)),
+        main:has(> .audit-print-root) > :not(.audit-print-root),
+        .audit-print-root .print-hide { display:none!important }
+        main:has(> .audit-print-root) { margin:0!important; padding:0!important }
+        .audit-print-container {padding: 0.75rem!important}
+        .audit-print-root { overflow-wrap:anywhere }
+      `}</style>}
       <div className="audit-print-container mx-auto max-w-6xl px-6 py-10">
+        {embedded && <div className="mb-3 print:hidden"><AuditPrintButton /></div>}
         <PageBanner
           eyebrow="Audit de site"
           title={
@@ -166,7 +177,7 @@ export default async function AuditDetailPage({
 
         <div className="print-hide mt-6 flex flex-wrap items-center justify-between gap-4">
           <Link
-            href={`/companies/${company.id}`}
+            href={`/companies/${company.id}?auditId=${audit.id}#audits`}
             className="text-sm font-semibold text-slate-500 transition hover:text-slate-950"
           >
             ← Retour à
@@ -745,7 +756,7 @@ export default async function AuditDetailPage({
 
         <div className="print-hide mt-8 pb-10">
           <Link
-            href={`/companies/${company.id}`}
+            href={`/companies/${company.id}?auditId=${audit.id}#audits`}
             className="inline-flex rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
           >
             ← Retour à la fiche
@@ -1196,6 +1207,7 @@ function formatDateTime(
       dateStyle:
         "long",
 
+      timeZone: "Europe/Paris",
       timeStyle:
         "short",
     }

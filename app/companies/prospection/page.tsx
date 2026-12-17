@@ -282,7 +282,7 @@ export default async function ProspectionPage({
                     key={
                       prospection.id
                     }
-                    href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : ""}`}
+                    href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : prospection.website_audit_id ? "?auditId="+prospection.website_audit_id+"&view=prospection#audits" : ""}`}
                     className="group flex flex-col gap-4 rounded-xl border border-amber-200 bg-white px-5 py-4 transition hover:border-amber-300 hover:shadow-sm sm:flex-row sm:items-center sm:justify-between"
                   >
                     <div className="min-w-0">
@@ -459,7 +459,7 @@ export default async function ProspectionPage({
                       key={
                         prospection.id
                       }
-                      href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : ""}`}
+                      href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : prospection.website_audit_id ? "?auditId="+prospection.website_audit_id+"&view=prospection#audits" : ""}`}
                       className="grid gap-4 px-5 py-5 transition hover:bg-slate-50 lg:grid-cols-[minmax(220px,1.2fr)_minmax(220px,1.4fr)_150px_150px_120px] lg:items-center"
                     >
                       <div className="min-w-0">

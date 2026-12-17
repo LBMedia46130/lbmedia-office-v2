@@ -28,6 +28,7 @@ export async function GET(request: NextRequest) {
       .select(`
         id,
         company_id,
+        website_audit_id,
         dot_opportunity_id,
         status,
         recipient_email,

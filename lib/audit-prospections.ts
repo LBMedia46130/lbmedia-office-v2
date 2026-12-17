@@ -270,6 +270,7 @@ export async function createAuditProspection(
   }
 
   if (existing) {
+    if (existing.company_id !== input.companyId) throw new Error("Entreprise incompatible avec cet audit.");
     return existing as AuditProspection;
   }
 
@@ -302,6 +303,10 @@ export async function createAuditProspection(
     )
     .single();
 
+  if (error?.code === "23505") {
+    const concurrent = await getAuditProspectionByAuditId(input.websiteAuditId);
+    if (concurrent?.company_id === input.companyId) return concurrent;
+  }
   if (error) {
     throw new Error(
       `Impossible de créer la prospection : ${error.message}`

@@ -1,3 +1,4 @@
+import { officeUser } from "@/lib/office-sales-user";
 import {
   NextRequest,
   NextResponse,
@@ -199,6 +200,7 @@ export async function PATCH(
   request: NextRequest,
   context: RouteContext
 ) {
+  if (!await officeUser()) return NextResponse.json({success:false,message:"Accès non autorisé."},{status:401});
   try {
     const {
       auditId,
@@ -393,17 +395,12 @@ export async function PATCH(
         body.status;
     }
 
-    const {
-      error: updateError,
-    } = await supabaseAdmin
-      .from(
-        "website_audits"
-      )
-      .update(updates)
-      .eq(
-        "id",
-        auditId
-      );
+    let change = supabaseAdmin.from("website_audits").update(updates).eq("id", auditId);
+    if (hasCompanyId) change = change.is("company_id", null);
+    const {data: changed, error: updateError} = await change.select("id").maybeSingle();
+    if (!updateError && !changed) return NextResponse.json({
+      success:false, message:"Audit déjà rattaché ou indisponible. Actualisez la liste."
+    },{status:409});
 
     if (updateError) {
       throw new Error(
@@ -472,6 +469,7 @@ export async function DELETE(
   _request: NextRequest,
   context: RouteContext
 ) {
+  if (!await officeUser()) return NextResponse.json({success:false,message:"Accès non autorisé."},{status:401});
   try {
     const {
       auditId,

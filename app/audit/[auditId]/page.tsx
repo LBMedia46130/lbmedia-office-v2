@@ -81,8 +81,7 @@ export default async function AuditHistoryDetailPage({
 
         <section className="mt-8 rounded-2xl border border-amber-200 bg-amber-50 p-5">
           <p className="text-sm font-semibold text-amber-900">
-            Cet audit n’est plus rattaché à une entreprise existante dans
-            LBMedia Office.
+            Audit indépendant · Aucune entreprise rattachée.
           </p>
 
           <p className="mt-1 text-sm leading-6 text-amber-700">

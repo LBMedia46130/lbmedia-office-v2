@@ -872,7 +872,7 @@ export async function getRecentWebsiteAudits(
   ) as WebsiteAuditSummary[];
 }
 export async function getWebsiteAuditById(
-  auditId: string
+  auditId: string, companyId?: string
 ): Promise<
   WebsiteAudit | null
 > {
@@ -925,7 +925,7 @@ export async function getWebsiteAuditById(
       `Impossible de charger l’audit : ${error.message}`
     );
   }
-  if (!data) {
+  if (!data || (companyId && data.company_id !== companyId)) {
     return null;
   }
   return {

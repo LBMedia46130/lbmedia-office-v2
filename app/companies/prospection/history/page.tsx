@@ -5,6 +5,7 @@ type ProspectionStatus = "draft" | "ready" | "sent" | "follow_up" | "replied" | 
 type Prospection = {
   id: string;
   company_id: string;
+  website_audit_id?: string | null;
   dot_opportunity_id?: string | null;
   status: ProspectionStatus;
   recipient_email: string | null;
@@ -161,7 +162,7 @@ export default function ProspectionHistoryPage() {
                         <td className="whitespace-nowrap px-4 py-4 text-sm text-slate-600">{formatDate(prospection.sent_at)}</td>
                         <td className="whitespace-nowrap px-4 py-4 text-sm text-slate-600">{formatDate(prospection.follow_up_at)}</td>
                         <td className="px-4 py-4"><span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">{statusLabels[prospection.status]}</span></td>
-                        <td className="px-4 py-4 text-right"><Link href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : ""}`} className="inline-flex rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100">Ouvrir</Link></td>
+                        <td className="px-4 py-4 text-right"><Link href={`/companies/${prospection.company_id}${prospection.dot_opportunity_id ? "/dot/"+prospection.dot_opportunity_id : prospection.website_audit_id ? "?auditId="+prospection.website_audit_id+"&view=prospection#audits" : ""}`} className="inline-flex rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100">Ouvrir</Link></td>
                       </tr>
                     ))}
                   </tbody>

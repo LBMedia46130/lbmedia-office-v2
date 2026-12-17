@@ -186,7 +186,7 @@ export default function AuditProspectionGenerator({
   }
 
   return (
-    <div className="space-y-5">
+    <div data-audit-dirty={isGenerating || proposalType !== initialProposalType} className="space-y-5">
       <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
         <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-400">
           Recommandation de

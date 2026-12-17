@@ -1,3 +1,4 @@
+import { getWebsiteAuditById } from "@/lib/website-audits";
 import {commercialVoice} from "@/lib/commercial-voice";
 import {
   NextRequest,
@@ -97,7 +98,8 @@ export async function POST(
       await getAuditProspectionById(
         id
       );
-    if (!prospection) {
+    const audit = prospection?.website_audit_id ? await getWebsiteAuditById(prospection.website_audit_id, prospection.company_id) : null;
+    if (!prospection || !audit) {
       return NextResponse.json(
         {
           success: false,
@@ -243,7 +245,7 @@ ${company.name}
 Raison sociale :
 ${company.legal_name ?? "Non renseignée"}
 Site :
-${company.website ?? "Non renseigné"}
+${audit.website_url ?? "Non renseigné"}
 Ville :
 ${company.city ?? "Non renseignée"}
 Secteur :

@@ -153,9 +153,7 @@ export async function POST(
     }
 
     const audit =
-      await getWebsiteAuditById(
-        prospection.website_audit_id
-      );
+      await getWebsiteAuditById(prospection.website_audit_id, prospection.company_id);
 
     if (!audit) {
       return NextResponse.json(
@@ -438,7 +436,7 @@ Raison sociale :
 ${company.legal_name ?? "Non renseignée"}
 
 Site :
-${company.website ?? audit.website_url}
+${audit.website_url}
 
 Ville :
 ${company.city ?? "Non renseignée"}

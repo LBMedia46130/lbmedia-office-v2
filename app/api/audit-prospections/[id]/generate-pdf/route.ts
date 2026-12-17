@@ -61,6 +61,7 @@ type ImageAsset = {
 };
 
 type AuditContent = {
+  website_url: string;
   priorities:
     | string[]
     | null;
@@ -239,6 +240,7 @@ export async function POST(
             )
             .select(
               `
+                website_url,
                 priorities,
                 weaknesses,
                 summary
@@ -247,7 +249,7 @@ export async function POST(
             .eq(
               "id",
               prospection.website_audit_id
-            )
+            ).eq("company_id", prospection.company_id)
             .maybeSingle()
         : Promise.resolve({
             data: null,
@@ -280,7 +282,7 @@ export async function POST(
     }
 
     if (
-      auditResult.error
+      !auditResult.data || auditResult.error
     ) {
       throw new Error("Impossible de charger le détail de l’audit pour le PDF.");
     }
@@ -457,10 +459,10 @@ export async function POST(
     );
 
     if (
-      company.website
+      audit?.website_url
     ) {
       page.drawText(
-        company.website,
+        audit.website_url,
         {
           x: 42,
           y:

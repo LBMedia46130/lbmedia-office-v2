@@ -1,7 +1,11 @@
 "use client";
+import AuditLauncher, {siteUrl} from "@/components/companies/AuditLauncher";
+import AuditTable, {auditRowClass} from "@/components/companies/AuditTable";
+import AttachAudit from "@/components/companies/AttachAudit";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import Link from "next/link";
 import {
-  FormEvent,
   useEffect,
   useMemo,
   useState,
@@ -89,8 +93,13 @@ type RecentAudit = {
   created_at: string;
 };
 export default function AuditPage() {
+  return <Suspense fallback={<p>Chargement des audits…</p>}><AuditLibrary /></Suspense>;
+}
+function AuditLibrary() {
+  const params = useSearchParams();
+  const [savedCompany, setSavedCompany] = useState<string | null>(null);
   const [url, setUrl] =
-    useState("");
+    useState(params.get("url") || "");
   const [loading, setLoading] =
     useState(false);
   const [error, setError] =
@@ -122,7 +131,7 @@ export default function AuditPage() {
   const [
     selectedCompanyId,
     setSelectedCompanyId,
-  ] = useState("");
+  ] = useState(params.get("companyId") || "");
   const [
     saving,
     setSaving,
@@ -179,30 +188,7 @@ export default function AuditPage() {
   ] = useState<string | null>(
     null
   );
-  const [
-    attachAuditId,
-    setAttachAuditId,
-  ] = useState<string | null>(
-    null
-  );
-  const [
-    attachCompanySearch,
-    setAttachCompanySearch,
-  ] = useState("");
-  const [
-    attachCompanyId,
-    setAttachCompanyId,
-  ] = useState("");
-  const [
-    attaching,
-    setAttaching,
-  ] = useState(false);
-  const [
-    attachError,
-    setAttachError,
-  ] = useState<string | null>(
-    null
-  );
+
   const filteredCompanies =
     useMemo(() => {
       const search =
@@ -250,49 +236,8 @@ export default function AuditPage() {
       companies,
       companySearch,
     ]);
-  const filteredAttachCompanies =
-    useMemo(() => {
-      const search =
-        attachCompanySearch
-          .trim()
-          .toLocaleLowerCase(
-            "fr-FR"
-          );
-      if (!search) {
-        return companies;
-      }
-      return companies.filter(
-        (company) => {
-          const name =
-            company.name
-              .toLocaleLowerCase(
-                "fr-FR"
-              );
-          const website =
-            (
-              company.website ??
-              ""
-            ).toLocaleLowerCase(
-              "fr-FR"
-            );
-          return (
-            name.includes(
-              search
-            ) ||
-            website.includes(
-              search
-            )
-          );
-        }
-      );
-    }, [
-      companies,
-      attachCompanySearch,
-    ]);
+
   async function loadRecentAudits() {
-    setAuditsError(
-      null
-    );
     try {
       const response =
         await fetch(
@@ -310,6 +255,7 @@ export default function AuditPage() {
             "Impossible de charger les audits enregistrés."
         );
       }
+      setAuditsError(null);
       setRecentAudits(
         Array.isArray(
           data.audits
@@ -330,7 +276,7 @@ export default function AuditPage() {
     }
   }
   useEffect(() => {
-    void loadRecentAudits();
+    queueMicrotask(() => void loadRecentAudits());
   }, []);
   useEffect(() => {
     async function loadCompanies() {
@@ -369,10 +315,7 @@ export default function AuditPage() {
     }
     loadCompanies();
   }, []);
-  async function handleSubmit(
-    event: FormEvent<HTMLFormElement>
-  ) {
-    event.preventDefault();
+  async function handleSubmit() {
     setError(null);
     setResult(null);
     setShowUrls(false);
@@ -402,7 +345,7 @@ export default function AuditPage() {
             },
             body:
               JSON.stringify({
-                url: trimmedUrl,
+                url: siteUrl(trimmedUrl),
               }),
           }
         );
@@ -479,6 +422,8 @@ export default function AuditPage() {
             item.id ===
             selectedCompanyId
         );
+      setActiveSavedAuditId(data.audit.id);
+      setSavedCompany(data.audit.company_id);
       setSavedMessage(
         company
           ? `Audit enregistré et rattaché à ${company.name}.`
@@ -530,6 +475,7 @@ export default function AuditPage() {
       setResult(
         data
       );
+      setSavedCompany(data.companyId);
       setActiveSavedAuditId(
         auditId
       );
@@ -587,12 +533,7 @@ export default function AuditPage() {
         setSavedMessage(null);
         setSaveError(null);
       }
-      if (attachAuditId === audit.id) {
-        setAttachAuditId(null);
-        setAttachCompanyId("");
-        setAttachCompanySearch("");
-        setAttachError(null);
-      }
+
     } catch (error) {
       setAuditsError(
         error instanceof Error
@@ -650,90 +591,7 @@ export default function AuditPage() {
       setUpdatingStatusAuditId(null);
     }
   }
-  function startAttachAudit(
-    auditId: string
-  ) {
-    setAttachAuditId(
-      auditId
-    );
-    setAttachCompanyId(
-      ""
-    );
-    setAttachCompanySearch(
-      ""
-    );
-    setAttachError(
-      null
-    );
-  }
-  async function handleAttachAudit() {
-    if (
-      !attachAuditId
-    ) {
-      return;
-    }
-    if (
-      !attachCompanyId
-    ) {
-      setAttachError(
-        "Sélectionnez une entreprise."
-      );
-      return;
-    }
-    setAttaching(
-      true
-    );
-    setAttachError(
-      null
-    );
-    try {
-      const response =
-        await fetch(
-          `/api/audit/${attachAuditId}`,
-          {
-            method:
-              "PATCH",
-            headers: {
-              "Content-Type":
-                "application/json",
-            },
-            body:
-              JSON.stringify({
-                companyId:
-                  attachCompanyId,
-              }),
-          }
-        );
-      const data =
-        await response.json();
-      if (!response.ok) {
-        throw new Error(
-          data.message ??
-            "Impossible de rattacher cet audit."
-        );
-      }
-      setAttachAuditId(
-        null
-      );
-      setAttachCompanyId(
-        ""
-      );
-      setAttachCompanySearch(
-        ""
-      );
-      await loadRecentAudits();
-    } catch (error) {
-      setAttachError(
-        error instanceof Error
-          ? error.message
-          : "Impossible de rattacher cet audit."
-      );
-    } finally {
-      setAttaching(
-        false
-      );
-    }
-  }
+
   return (
     <main className="min-h-screen bg-slate-50">
       <div className="border-b border-slate-200 bg-white">
@@ -754,50 +612,7 @@ export default function AuditPage() {
       </div>
       <div className="mx-auto max-w-7xl space-y-6 px-6 py-8">
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <form
-            onSubmit={handleSubmit}
-            className="space-y-5"
-          >
-            <div>
-              <label
-                htmlFor="website-url"
-                className="mb-2 block text-sm font-semibold text-slate-800"
-              >
-                URL du site
-              </label>
-              <input
-                id="website-url"
-                type="url"
-                value={url}
-                onChange={(
-                  event
-                ) =>
-                  setUrl(
-                    event.target
-                      .value
-                  )
-                }
-                placeholder="https://www.exemple.fr"
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-              />
-            </div>
-            {error && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-                {error}
-              </div>
-            )}
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={loading}
-                className="rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {loading
-                  ? "Analyse en cours..."
-                  : "Analyser le site"}
-              </button>
-            </div>
-          </form>
+          <AuditLauncher value={url} change={setUrl} loading={loading} submit={handleSubmit} error={error} />
         </section>
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
@@ -863,30 +678,7 @@ export default function AuditPage() {
           0 ? (
             <div className="mt-6 overflow-hidden rounded-xl border border-slate-200">
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200">
-                  <thead className="bg-slate-50">
-                    <tr>
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Date
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Site
-                      </th>
-                      <th className="px-4 py-3 text-center text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Score
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Rattachement
-                      </th>
-                      <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Statut
-                      </th>
-                      <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wide text-slate-500">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
+                <AuditTable>
                     {recentAudits.map(
                       (audit) => {
                         const company =
@@ -899,15 +691,13 @@ export default function AuditPage() {
                                   audit.company_id
                               )
                             : null;
-                        const isAttachOpen =
-                          attachAuditId ===
-                          audit.id;
+
                         return (
                           <tr
                             key={
                               audit.id
                             }
-                            className="align-top"
+                            className={auditRowClass}
                           >
                             <td className="whitespace-nowrap px-4 py-4 text-sm text-slate-600">
                               {formatAuditDate(
@@ -941,11 +731,7 @@ export default function AuditPage() {
                             <td className="px-4 py-4">
                               {audit.company_id ? (
                                 <div>
-                                  <p className="text-sm font-semibold text-slate-800">
-                                    {company
-                                      ? company.name
-                                      : "Entreprise rattachée"}
-                                  </p>
+                                  <Link href={`/companies/${audit.company_id}?auditId=${audit.id}#audits`} className="text-sm font-bold text-blue-700">{company?.name ?? "Entreprise rattachée"}</Link>
                                   <p className="mt-1 text-xs text-slate-500">
                                     {company?.relationship_status ===
                                     "client"
@@ -961,108 +747,7 @@ export default function AuditPage() {
                                   <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
                                     Non rattaché
                                   </span>
-                                  {isAttachOpen ? (
-                                    <div className="mt-3 w-72 max-w-full space-y-3">
-                                      <input
-                                        type="search"
-                                        value={
-                                          attachCompanySearch
-                                        }
-                                        onChange={(
-                                          event
-                                        ) =>
-                                          setAttachCompanySearch(
-                                            event
-                                              .target
-                                              .value
-                                          )
-                                        }
-                                        placeholder="Rechercher une entreprise..."
-                                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                                      />
-                                      <select
-                                        value={
-                                          attachCompanyId
-                                        }
-                                        onChange={(
-                                          event
-                                        ) =>
-                                          setAttachCompanyId(
-                                            event
-                                              .target
-                                              .value
-                                          )
-                                        }
-                                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-                                      >
-                                        <option value="">
-                                          Sélectionner...
-                                        </option>
-                                        {filteredAttachCompanies.map(
-                                          (
-                                            companyOption
-                                          ) => (
-                                            <option
-                                              key={
-                                                companyOption.id
-                                              }
-                                              value={
-                                                companyOption.id
-                                              }
-                                            >
-                                              {
-                                                companyOption.name
-                                              }
-                                              {companyOption.relationship_status ===
-                                              "client"
-                                                ? " — Client"
-                                                : " — Prospect"}
-                                            </option>
-                                          )
-                                        )}
-                                      </select>
-                                      {attachError && (
-                                        <p className="text-xs text-red-600">
-                                          {
-                                            attachError
-                                          }
-                                        </p>
-                                      )}
-                                      <div className="flex gap-2">
-                                        <button
-                                          type="button"
-                                          onClick={
-                                            handleAttachAudit
-                                          }
-                                          disabled={
-                                            attaching
-                                          }
-                                          className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-                                        >
-                                          {attaching
-                                            ? "Rattachement..."
-                                            : "Confirmer"}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            setAttachAuditId(
-                                              null
-                                            );
-                                            setAttachError(
-                                              null
-                                            );
-                                          }}
-                                          disabled={
-                                            attaching
-                                          }
-                                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
-                                        >
-                                          Annuler
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ) : null}
+
                                 </div>
                               )}
                             </td>
@@ -1117,20 +802,7 @@ export default function AuditPage() {
                                     ? "Ouverture..."
                                     : "Voir l’audit"}
                                 </button>
-                                {!audit.company_id &&
-                                !isAttachOpen ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      startAttachAudit(
-                                        audit.id
-                                      )
-                                    }
-                                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-                                  >
-                                    Rattacher
-                                  </button>
-                                ) : null}
+                                {!audit.company_id && <AttachAudit auditId={audit.id} refresh={loadRecentAudits} />}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1155,8 +827,7 @@ export default function AuditPage() {
                         );
                       }
                     )}
-                  </tbody>
-                </table>
+                  </AuditTable>
               </div>
             </div>
           ) : null}
@@ -1397,7 +1068,7 @@ export default function AuditPage() {
             </section>
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-                <div className="flex-1">
+                {!activeSavedAuditId && <div className="flex-1">
                   <h2 className="text-xl font-bold text-slate-900">
                     Enregistrer
                     l’audit
@@ -1520,10 +1191,11 @@ export default function AuditPage() {
                       ) : null}
                     </div>
                   </div>
-                </div>
+                </div>}
                 {activeSavedAuditId ? (
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-3 text-sm font-semibold text-emerald-700">
-                    Audit déjà enregistré
+                    Audit enregistré
+                    {savedCompany && <Link className="ml-3 underline" href={`/companies/${savedCompany}?auditId=${activeSavedAuditId}#audits`}>Ouvrir la fiche entreprise →</Link>}
                   </div>
                 ) : (
                   <button
@@ -1549,14 +1221,7 @@ export default function AuditPage() {
                       savedMessage
                     }
                   </p>
-                  {selectedCompanyId ? (
-                    <a
-                      href={`/companies/${selectedCompanyId}`}
-                      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800"
-                    >
-                      Voir la fiche entreprise →
-                    </a>
-                  ) : null}
+
                 </div>
               )}
               {saveError && (
@@ -1607,6 +1272,7 @@ function formatAuditDate(
         "short",
       timeStyle:
         "short",
+      timeZone: "Europe/Paris",
     }
   );
 }

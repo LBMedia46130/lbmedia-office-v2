@@ -612,7 +612,7 @@ export default function AuditProspectionFollowUp({
   }
 
   return (
-    <div className="mt-5 rounded-2xl border border-violet-200 bg-violet-50/60 p-5">
+    <div data-audit-dirty={!!generatedFollowUp || followUpDate !== initialDate || isSaving || isGenerating || isSending} className="mt-5 rounded-2xl border border-violet-200 bg-violet-50/60 p-5">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-3">

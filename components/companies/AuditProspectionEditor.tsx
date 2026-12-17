@@ -359,7 +359,7 @@ function AuditDraftEditor({
   }
 
   return (
-    <div className="mt-5 rounded-2xl border border-indigo-100 bg-white p-5">
+    <div data-audit-dirty={isDirty || isSaving} className="mt-5 rounded-2xl border border-indigo-100 bg-white p-5">
       <div>
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-indigo-500">

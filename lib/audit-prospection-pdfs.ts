@@ -15,6 +15,7 @@ type ProposalSource = PdfSource & {
   attachment_url: string | null;
 };
 type ProposalAudit = {
+  website_url: string;
   priorities: string[] | null;
   weaknesses: string[] | null;
   summary: string | null;
@@ -58,7 +59,7 @@ export function proposalPdfSource(
 ) {
   return hash(JSON.stringify([
     source.id, source.company_id, source.website_audit_id, source.proposal_type,
-    source.before_image_url, source.after_image_url, company.name, company.website,
+    source.before_image_url, source.after_image_url, company.name, audit?.website_url ?? company.website,
     audit?.priorities ?? null, audit?.weaknesses ?? null, audit?.summary ?? null,
   ]));
 }
@@ -128,9 +129,9 @@ export async function loadStoredProposal(owner: Pick<PdfSource, "id" | "company_
   return downloadProposal(reference, stored);
 }
 
-export async function loadAuditReport(source: PdfSource) {
+export async function loadAuditReport(source: Omit<PdfSource,"id"> & {id?: string}) {
   const [audit, company] = await Promise.all([
-    supabaseAdmin.from("website_audits").select(AUDIT_FIELDS).eq("id", source.website_audit_id ?? "").maybeSingle(),
+    supabaseAdmin.from("website_audits").select(AUDIT_FIELDS).eq("id", source.website_audit_id ?? "").eq("company_id",source.company_id).maybeSingle(),
     supabaseAdmin.from("companies").select("name").eq("id", source.company_id).maybeSingle(),
   ]);
   if (audit.error || !audit.data || company.error || !company.data) {
@@ -152,7 +153,7 @@ export async function loadAuditReport(source: PdfSource) {
   const safeName = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase();
   return preparePdf("audit", `audit-visibilite-${safeName || "client"}.pdf`, buffer,
-    auditReportSource(source, name, audit.data));
+    source.id ? auditReportSource({ ...source, id: source.id }, name, audit.data) : "consultation");
 }
 
 export async function loadProposalPdf(source: ProposalSource) {
@@ -167,10 +168,10 @@ export async function loadProposalPdf(source: ProposalSource) {
   const [company, audit] = await Promise.all([
     supabaseAdmin.from("companies").select("name,website").eq("id", source.company_id).maybeSingle(),
     source.website_audit_id
-      ? supabaseAdmin.from("website_audits").select("priorities,weaknesses,summary").eq("id", source.website_audit_id).maybeSingle()
+      ? supabaseAdmin.from("website_audits").select("website_url,priorities,weaknesses,summary").eq("id", source.website_audit_id).eq("company_id",source.company_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
   ]);
-  if (company.error || !company.data || audit.error) {
+  if (company.error || !company.data || audit.error || !audit.data) {
     throw new AuditProspectionPdfError("Impossible de vérifier les données de la proposition.", 502, "proposal");
   }
   if (stored.source !== proposalPdfSource(source, company.data, audit.data)) {
