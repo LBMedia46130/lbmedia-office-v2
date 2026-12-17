@@ -1,3 +1,4 @@
+import {confirmation,journal} from "./audit-mail-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -104,13 +105,16 @@ test("Renvoi après audit, PDF conservé, archive distincte, blocage après rela
   const mail = [], history = [{message_type:"initial", htmlContent:row.sent_html_content}];
   const query = { select(){return this}, eq(){return this}, maybeSingle(){return {data:row}},
     update(values){ Object.assign(row, values); return this } };
+  row.updated_at=row.sent_at;
+  const action=journal(row,history);
   const handler = testLoader({
-    "@/lib/supabase-admin":{supabaseAdmin:{from:()=>query, rpc:async()=>({data:true})}},
+    "@/lib/office-sales-user":{officeUser:async()=>true},
+    "@/lib/supabase-admin":{supabaseAdmin:{from:()=>query, storage:{from:()=>({upload:async()=>({})})},rpc:async(n,i)=>n==="audit_mail_action"?action(i):({data:true})}},
     "@/lib/audit-prospection-messages":{
       getAuditProspectionMessages:async()=>history,
       createResentInitialAuditProspectionMessage:async data=>{history.push(data); return {sequence_number:2}},
     },
-    "@/lib/audit-prospection-pdfs":{loadStoredProposal:async()=>({filename:"proposition.pdf",buffer})},
+    "@/lib/audit-prospection-pdfs":{privateProposalReference:x=>x, verifyPdfPreview:(_,token)=>assert.equal(token,"p"),loadProposalPdf:async()=>({filename:"proposition.pdf",buffer})},
     "node:fs/promises":{readFile:async file=>{assert.equal(path.basename(file),SIGNATURE_LOGO_FILE);return logo}},
     "node:path":path,
     nodemailer:{createTransport:()=>({verify:async()=>{},sendMail:async m=>{
@@ -119,7 +123,7 @@ test("Renvoi après audit, PDF conservé, archive distincte, blocage après rela
   },{process:{cwd:()=>".",env:{OVH_SMTP_HOST:"mock.invalid",OVH_SMTP_USER:"demo@example.invalid",OVH_SMTP_PASSWORD:"dummy"}},console:{info(){},error(){}}})
     ("app/api/audit-prospections/[id]/send/route.ts");
   const send = () => handler.POST(new Request("http://localhost",{method:"POST",
-    body:JSON.stringify({sendMode:"resend",confirmedRecipientEmail:row.recipient_email})}),{params:Promise.resolve({id:row.id})});
+    headers:{"Content-Type":"application/json"},body:JSON.stringify({...confirmation(row,true),sendMode:"resend",confirmedRecipientEmail:row.recipient_email})}),{params:Promise.resolve({id:row.id})});
   const result = await send();
   assert.equal(result.status,200,await result.text());
   check(mail[0]);

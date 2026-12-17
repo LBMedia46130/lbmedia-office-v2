@@ -722,7 +722,7 @@ export async function POST(
           recipient_name,
           after_image_url,
           attachment_url,
-          status
+          status, sent_at, replied_at, updated_at
         `
       )
       .eq(
@@ -1293,7 +1293,7 @@ Retourne UNIQUEMENT :
       sales_angle: string;
       subject: string;
       email_content: string;
-      status: "ready";
+      status?: "ready";
       updated_at: string;
       after_image_url?: null;
       attachment_url?: null;
@@ -1306,8 +1306,8 @@ Retourne UNIQUEMENT :
         generated.subject,
       email_content:
         generated.emailContent,
-      status:
-        "ready",
+      ...(!prospection.sent_at && !prospection.replied_at && ["draft","ready"].includes(prospection.status)
+        ? {status:"ready" as const} : {}),
       updated_at:
         new Date()
           .toISOString(),
@@ -1335,6 +1335,7 @@ Retourne UNIQUEMENT :
         "id",
         prospection.id
       )
+      .eq("updated_at",prospection.updated_at)
       .select(
         `
           id,

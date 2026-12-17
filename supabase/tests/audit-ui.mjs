@@ -14,7 +14,9 @@ const local = "http://127.0.0.1:56510",
   base = "http://127.0.0.1:56511";
 assert.equal(process.env.NEXT_PUBLIC_SUPABASE_URL, local);
 assert.ok(!fs.readdirSync(".").some((f) => f.startsWith(".env")));
-const folder = "build/recette-15b";
+const mailOnly=process.env.MAIL_UI==="1";
+const entries=[];
+const folder = mailOnly?"build/recette-16b":"build/recette-15b";
 fs.mkdirSync(folder, { recursive: true });
 const id = randomUUID(),
   other = randomUUID(),
@@ -113,7 +115,7 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === "/auth/v1/user") return reply({ id: "local" });
   if (table === "website_audit_run") return reply({ acquired: false, run });
   let rows =
-    { companies, website_audits: audits, audit_prospections: prospects }[
+    { companies,audit_prospection_messages:entries, website_audits: audits, audit_prospections: prospects }[
       table
     ] || [];
   for (const [key, value] of u.searchParams) {
@@ -205,6 +207,8 @@ try {
         url.startsWith("blob:" + base)
       )
         return route.continue();
+      if(mailOnly&&url.includes("/preview-pdf?"))return route.fulfill({contentType:"application/pdf",headers:{"X-Pdf-Preview":"mock"},body:"%PDF-1.4"});
+      if(mailOnly&&url.endsWith("/trace"))return route.fulfill({json:{success:true,trace:{sent_at:p.sent_at,sent_subject:p.subject,sent_email_content:p.email_content}}});
       if (!url.startsWith(base + "/")) return route.abort();
       if (
         url.includes("/api/audit-prospections/") &&
@@ -272,6 +276,57 @@ try {
       );
     };
     console.log("Chrome", width);
+    if(mailOnly){
+    Object.assign(p,{status:"ready",proposal_type:"new_website",attachment_url:"stored.pdf",updated_at:audit.created_at,
+      email_content:"Bonjour,\nVous trouverez ci-joint notre proposition pour votre boutique.\nBien cordialement,"})
+    const open=async()=>{await page.goto(base+'/companies/'+id+'?auditId='+old);await btn('Prospection').click()}
+    await open()
+    const form=page.getByRole("region",{name:"Envoi commercial"})
+    const box=form.getByRole("checkbox",{name:"Compte rendu d’audit"})
+    const proposal=form.getByRole("checkbox",{name:"Proposition commerciale"})
+    await box.waitFor()
+    assert.ok(!await box.isChecked()&&!await proposal.isChecked())
+    assert.ok(await btn("Envoyer l’e-mail seul").isEnabled())
+    await snap("message-seul",form)
+    await proposal.check()
+    await page.reload();await btn('Prospection').click()
+    await page.waitForFunction(()=>[...document.querySelectorAll('input[type="checkbox"]')].some(el=>el.checked))
+    assert.ok(await proposal.isChecked()&&!await box.isChecked())
+    await btn("Consulter le PDF").click()
+    await btn("✓ Consulté · Revoir").waitFor()
+    assert.ok(await btn("Envoyer l’e-mail avec la proposition").isEnabled())
+    await snap("proposition",form)
+    await box.check()
+    assert.ok(await btn("Envoyer l’e-mail avec les deux PDF").isDisabled())
+    await btn("Consulter le PDF").click()
+    await form.getByText("✓ Consulté · Revoir").nth(1).waitFor()
+    await snap("deux-pdf",form)
+    await proposal.uncheck()
+    assert.ok(await btn("Envoyer l’e-mail avec le compte rendu").isEnabled())
+    Object.assign(p,{sent_at:audit.created_at,status:"sent",recipient_email:"direction@example.invalid"})
+    entries.push({id:randomUUID(),audit_prospection_id:p.id,message_type:"initial",sequence_number:1,
+      sent_at:p.sent_at,recipient_email:company.email,attachment_url:"stored.pdf"})
+    await open()
+    await proposal.waitFor()
+    assert.ok(await proposal.isChecked()&&!await box.isChecked())
+    await btn("Consulter le PDF").click()
+    await btn("✓ Consulté · Revoir").waitFor()
+    await btn("Renvoyer l’e-mail avec la proposition").click()
+    const review=page.getByRole("heading",{name:/Confirmer le renvoi/})
+    await review.waitFor()
+    assert.ok((await form.innerText()).includes(company.email))
+    assert.ok((await form.innerText()).includes(p.recipient_email))
+    await snap("renvoi",review)
+    await btn("Annuler").click()
+    p.status="ready"
+    await open()
+    await page.getByText(/Statut incohérent/).waitFor()
+    assert.equal(await form.count(),0)
+    await snap("incoherence",page.getByText(/Statut incohérent/))
+    entries.length=0
+    Object.assign(p,{sent_at:null,recipient_email:company.email})
+    assert.deepEqual(errors,[]);await c.close();console.log("OK courriel",width);continue;
+    }
     prospects.splice(1);
     // Le résultat est absent au départ. Seul le serveur simulé le rend visible.
     audits.splice(
@@ -413,7 +468,7 @@ try {
     await c.close();
     console.log("OK", width);
   }
-  assert.equal(posts, 2);
+  assert.equal(posts,mailOnly?0:2);
 } finally {
   await browser?.close();
   app.kill();

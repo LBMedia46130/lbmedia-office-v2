@@ -1,3 +1,4 @@
+import {confirmation,journal} from "./audit-mail-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -31,9 +32,11 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
     recipient_email: "test@example.invalid",
     email_content: "Votre page de contact",
   };
+  p.updated_at="2026-01-02T00:00:00Z";
   let permitted = true;
   const mail = [],
     archive = [];
+  const action=journal(p,archive);
   const query = {
     select() {
       return this;
@@ -61,7 +64,7 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
     {
       "@/lib/supabase-admin": {
         supabaseAdmin: {
-          rpc: async (name) => ({
+          rpc: async (name,input) => name==="audit_mail_action"?action(input):({
             data: name === "prospection_allowed" && permitted,
           }),
           from: (table) =>
@@ -70,6 +73,7 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
               : query,
         },
       },
+      "@/lib/office-sales-user":{officeUser:async()=>true},
       "@/lib/audit-prospection-pdfs": {},
       "@/lib/audit-prospection-messages": {
         getLatestAuditProspectionMessage: async () => null,
@@ -103,7 +107,7 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
     POST(
       new Request("http://localhost", {
         method: "POST",
-        body: JSON.stringify({ confirmedRecipientEmail: p.recipient_email }),
+        headers:{"Content-Type":"application/json"},body: JSON.stringify({ ...confirmation(p), confirmedRecipientEmail: p.recipient_email }),
       }),
       { params: Promise.resolve({ id: p.id }) },
     );

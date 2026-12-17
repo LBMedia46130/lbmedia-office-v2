@@ -1,3 +1,4 @@
+import {confirmation,journal} from "./audit-mail-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createRequire} from "node:module";
@@ -8,13 +9,14 @@ const require=createRequire(import.meta.url);
 function fixture(mode="initial"){
   const row={id:"p",company_id:"co",website_audit_id:"a",recipient_email:"atelier@example.invalid",
     updated_at:"2026-01-02T00:00:00Z",proposal_type:"redesign",attachment_url:"stockage.pdf",
-    email_content:"Bonjour,\nVoici la proposition.",subject:"Votre projet",smtp_message_id:"ancienne-ref",
+    email_content:"Bonjour,\nVoici la proposition.",subject:"Votre projet",smtp_message_id:mode==="initial"?null:"ancienne-ref",
     status:mode==="initial"?"ready":mode==="resend"?"sent":"follow_up",
     sent_at:mode==="initial"?null:"2025-01-01T00:00:00Z",
     follow_up_at:mode==="follow"?"2025-01-10T00:00:00Z":null};
   const state={allowed:true,user:true,mail:[],history:[],uploads:[],entries:[],fail:false,bytes:"%PDF-1.4 proposition"};
   const doc=async()=>({filename:"proposition.pdf",buffer:Buffer.from(state.bytes),preview:"p"});
   class PdfError extends Error {status=409;kind="proposal"}
+  const action=journal(row,state.history,state);
   const db={
     from(table){
       return {select(){return this},eq(){return this},neq(){return this},limit(){return this},order(){return this},
@@ -24,6 +26,7 @@ function fixture(mode="initial"){
     },
     storage:{from:()=>({upload:async(...a)=>{state.uploads.push(a);return {}}})},
     async rpc(name,input){
+      if(name==="audit_mail_action")return action(input);
       if(name==="prospection_allowed"){
         assert.equal(input.p_to,row.recipient_email);
         return {data:state.allowed};
@@ -43,7 +46,7 @@ function fixture(mode="initial"){
     "@/lib/supabase-admin":{supabaseAdmin:db},
     "@/lib/audit-prospection-messages":{getAuditProspectionMessages:async()=>[],getLatestAuditProspectionMessage:async()=>null,
       createInitialAuditProspectionMessage:save,createResentInitialAuditProspectionMessage:save,createFollowUpAuditProspectionMessage:save},
-    "@/lib/audit-prospection-pdfs":{AuditProspectionPdfError:PdfError,loadProposalPdf:doc,loadStoredProposal:doc,
+    "@/lib/audit-prospection-pdfs":{privateProposalReference:x=>x,AuditProspectionPdfError:PdfError,loadProposalPdf:doc,loadStoredProposal:doc,
       verifyPdfPreview:(pdf,token)=>{if(pdf.preview!==token)throw new PdfError("périmé")},
       loadAuditReport:async()=>({filename:"rapport.pdf",buffer:Buffer.from("%PDF-1.4 rapport"),preview:"a"})},
     "node:fs/promises":{readFile:async()=>Buffer.from("logo")},
@@ -59,7 +62,7 @@ function fixture(mode="initial"){
   async function send(test,extra={},method=test?"PUT":"POST"){
     const input={confirmedRecipientEmail:row.recipient_email,
       ...(mode==="follow"?{subject:"Relance",emailContent:"Bonjour,\nUn échange ?"}:
-        {sendMode:mode,attachClientReport:mode==="initial",auditPreview:"a",proposalPreview:"p"}),
+        {sendMode:mode,...confirmation(row,true,mode==="initial")}),
       test,...extra};
     const res=await route[method](new Request("http://localhost",{method,headers:{"Content-Type":"application/json"},
       body:JSON.stringify(input)}),{params:Promise.resolve({id:row.id})});
@@ -123,3 +126,43 @@ test("PDF obsolète, altération, mauvaise méthode, timeout et absence de repri
   assert.equal(state.mail.length,1);
   assert.deepEqual(row,before);
 });
+
+for(const mode of ["initial","resend"])for(const report of [false,true])for(const proposal of [false,true]){
+ test("Sélection PDF, test et commercial "+[mode,report,proposal],async()=>{
+    const {row,state,send}=fixture(mode);
+    if(!proposal)row.attachment_url=null;
+    const input=confirmation(row,proposal,report);
+    const quote=await send(prepare,input);
+    assert.equal(quote.code,200);
+    assert.equal(quote.files.length,Number(report)+Number(proposal));
+    assert.equal((await send(confirm(quote),input)).code,200);
+    assert.equal(state.history.length,0);
+    const result=await send(undefined,input);
+    assert.equal(result.code,200,JSON.stringify(result));
+    assert.equal(state.uploads.length,quote.files.length);
+    assert.equal(JSON.stringify(state.mail[1].attachments),JSON.stringify(state.mail[0].attachments))
+    assert.equal(state.history.length,1);
+    for(const upload of state.uploads)assert.ok(state.mail[1].attachments.some(a=>a.content.equals(upload[1])))
+ })
+}
+test("Renvoi corrigé, confirmation périmée, PDF remplacé, échéance et réponse",async()=>{
+ const {row,state,send}=fixture("resend");
+ const old=row.recipient_email;
+ row.recipient_email="nouvelle@example.invalid";
+ for(const changed of [{confirmedRecipientEmail:old},{subject:"ancien"},{revision:"ancienne"},{content:"autre"},{proposalPreview:"expiré"}])
+   assert.equal((await send(undefined,changed)).code,409)
+ row.follow_up_at="2020-01-01T12:00Z";assert.equal((await send()).code,409);
+ row.follow_up_at=null;row.replied_at="2020-01-01T12:00Z";assert.equal((await send()).code,409);
+ row.replied_at=null;assert.equal((await send()).code,200)
+ assert.equal(state.mail.length,1);assert.equal(state.history[0].recipient,row.recipient_email)
+})
+test("Double clic, deux confirmations, timeout et archivage interrompu",async()=>{
+ for(const failure of ["fail","archiveFailure",null]){
+   const {row,state,send}=fixture("resend")
+   if(failure)state[failure]=true;
+   const first=confirmation(row)
+   const results=await Promise.all([send(undefined,first),send(undefined,first),send(undefined,confirmation(row))])
+   assert.equal(state.mail.length,1);assert.equal(results.filter(r=>r.code===200).length,failure?0:1)
+   if(failure){assert.equal(state.phase,failure==="fail"?"uncertain":"accepted");assert.equal((await send()).code,409);assert.equal(state.mail.length,1)}
+ }
+})

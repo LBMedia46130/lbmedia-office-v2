@@ -11,6 +11,7 @@ export type AuditProspectionMessage = {
   subject: string;
   email_content: string;
   html_content: string | null;
+  client_report_path?: string | null;
   attachment_url: string | null;
   smtp_message_id: string | null;
   sent_at: string;
@@ -39,6 +40,7 @@ const auditProspectionMessageSelect = `
   subject,
   email_content,
   html_content,
+  client_report_path,
   attachment_url,
   smtp_message_id,
   sent_at,

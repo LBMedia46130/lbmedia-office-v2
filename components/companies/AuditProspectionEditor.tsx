@@ -12,6 +12,7 @@ import {
 } from "next/navigation";
 
 type AuditProspectionEditorProps = {
+  revision: string;
   isResend?: boolean;
   prospectionId: string;
   initialRecipientEmail: string;
@@ -53,6 +54,7 @@ export default function AuditProspectionEditor(props: AuditProspectionEditorProp
 }
 
 function AuditDraftEditor({
+  revision,
   isResend,
   prospectionId,
   initialRecipientEmail,
@@ -267,6 +269,7 @@ function AuditDraftEditor({
 
             body:
               JSON.stringify({
+                revision,
                 recipientEmail:
                   nextRecipientEmail,
 

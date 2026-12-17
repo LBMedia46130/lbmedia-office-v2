@@ -1,3 +1,5 @@
+import { officeUser } from "@/lib/office-sales-user";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 import {
   NextRequest,
   NextResponse,
@@ -19,6 +21,7 @@ type RouteContext = {
 };
 
 type UpdateBody = {
+  revision?: unknown;
   recipientEmail?: unknown;
   subject?: unknown;
   emailContent?: unknown;
@@ -93,6 +96,7 @@ export async function PATCH(
      * valides.
      */
     if (isEmailUpdate) {
+      if (!(await officeUser())) return NextResponse.json({success:false},{status:403});
       const recipientEmail =
         typeof body
           .recipientEmail ===
@@ -160,22 +164,13 @@ export async function PATCH(
         );
       }
 
-      const prospection =
-        await updateAuditProspection(
-          id,
-          {
-            recipientEmail,
-            subject,
-            emailContent,
-            status:
-              "ready",
-          }
-        );
-
-      return NextResponse.json({
-        success: true,
-        prospection,
-      });
+      const {data,error} = await supabaseAdmin.rpc("audit_mail_action",{
+        p_id:id,p_action:"edit",p_revision:body.revision,
+        p_data:{recipient:recipientEmail,subject,content:emailContent}
+      })
+      if(error || data!==true)return NextResponse.json({success:false,message:"Modification concurrente ou envoi à vérifier. Rechargez la fiche."},{status:409})
+      const {data:prospection}=await supabaseAdmin.from("audit_prospections").select("*").eq("id",id).maybeSingle()
+      return NextResponse.json({success:true,prospection})
     }
 
     /*

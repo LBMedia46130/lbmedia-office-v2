@@ -1,4 +1,4 @@
-import { AuditProspectionPdfError, loadAuditReport, loadProposalPdf, loadStoredProposal } from "@/lib/audit-prospection-pdfs";
+import { PRIVATE_PROSPECTION_PDF_BUCKET, AuditProspectionPdfError, loadAuditReport, loadProposalPdf, loadStoredProposal } from "@/lib/audit-prospection-pdfs";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 export const runtime = "nodejs";
@@ -7,7 +7,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   // Le proxy Office contrôle la session et l’identité de l’utilisateur autorisé.
   const headers = { "Cache-Control": "private, no-store" };
   const kind = new URL(request.url).searchParams.get("kind");
-  if (kind !== "audit" && kind !== "proposal" && kind !== "stored-proposal" && kind !== "sent-proposal") {
+  const archived=kind==="archive-report"||kind==="archive-proposal";
+  if (!archived && kind !== "audit" && kind !== "proposal" && kind !== "stored-proposal" && kind !== "sent-proposal") {
     return Response.json({ message: "Type de PDF invalide." }, { status: 400, headers });
   }
   const { id } = await params;
@@ -22,11 +23,26 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       return Response.json({ message: "Cette prospection n’a pas encore été envoyée." }, { status: 404, headers });
     }
 
+    let reference = data.sent_attachment_url;
+    if (archived) {
+      const {data:entry,error:missing}=await supabaseAdmin.from("audit_prospection_messages")
+        .select("client_report_path,attachment_url").eq("audit_prospection_id",id)
+        .eq("id",new URL(request.url).searchParams.get("message")).maybeSingle();
+      if (missing || !entry) return new Response(null,{status:404,headers});
+      if (kind==="archive-report") {
+        const path=entry.client_report_path;
+        if(!path?.startsWith(data.company_id+"/"+id+"/") || path.includes(".."))return new Response(null,{status:404,headers});
+        const file=await supabaseAdmin.storage.from(PRIVATE_PROSPECTION_PDF_BUCKET).download(path);
+        if(file.error || !file.data)return new Response(null,{status:404,headers});
+        return new Response(file.data,{headers:{...headers,"Content-Type":"application/pdf"}});
+      }
+      reference=entry.attachment_url;
+    }
     const document = kind === "audit"
       ? await loadAuditReport(data)
       : kind === "proposal"
         ? await loadProposalPdf(data)
-        : await loadStoredProposal(data, kind === "sent-proposal" ? data.sent_attachment_url : data.attachment_url);
+        : await loadStoredProposal(data, archived || kind === "sent-proposal" ? reference : data.attachment_url);
     let offset = 0;
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {

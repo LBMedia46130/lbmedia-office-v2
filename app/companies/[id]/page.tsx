@@ -1,3 +1,4 @@
+import {supabaseAdmin} from "@/lib/supabase-admin";
 import CompanyAuditPanel from "@/components/companies/CompanyAuditPanel";
 import { TestHistory } from "@/components/companies/CommercialTest";
 import SalesHistory from "@/components/companies/SalesHistory";
@@ -110,6 +111,12 @@ export default async function CompanyPage({
         [],
         1,
       ];
+
+  const initials = prospectionMessages.filter(m => m.message_type === "initial");
+  const previous = initials.at(-1);
+  const attempts = selectedProspection ? await supabaseAdmin.from("audit_mail_attempts")
+    .select("status").eq("prospection_id", selectedProspection.id)
+    .in("status", ["pending","uncertain","accepted"]).limit(1) : null;
 
   const latestSentFollowUp =
     [...prospectionMessages]
@@ -441,7 +448,7 @@ export default async function CompanyPage({
                       />
                     </div>
                     {selectedProspection.email_content ? (
-                      <AuditProspectionEditor
+                      <AuditProspectionEditor revision={selectedProspection.updated_at}
                         isResend={selectedProspection.status === "sent" || selectedProspection.status === "follow_up"}
                         prospectionId={
                           selectedProspection.id
@@ -493,36 +500,40 @@ export default async function CompanyPage({
                         selectedProspection.attachment_url
                       }
                     />
+                    {initials.slice(1).map(m => <details className="mt-4 rounded-lg bg-white p-3 text-sm" key={m.id}>
+                      <summary className="cursor-pointer break-all">Renvoi du {formatDateTime(m.sent_at)} · {m.recipient_email}</summary>
+                      <p className="my-2 font-semibold">{m.subject}</p>
+                      <p className="whitespace-pre-wrap break-words">{m.email_content}</p>
+                      {m.attachment_url && <a className="mr-3 text-blue-700" target="_blank" rel="noopener" href={preview+"archive-proposal&message="+m.id}>Proposition envoyée</a>}
+                      {m.client_report_path && <a className="text-blue-700" target="_blank" rel="noopener" href={preview+"archive-report&message="+m.id}>Compte rendu envoyé</a>}
+                    </details>)}
                     <AuditProspectionSendButton
-                      key={selectedProspection.id}
+                      key={selectedProspection.id+":"+selectedProspection.updated_at}
+                      revision={selectedProspection.updated_at}
+                      subject={selectedProspection.subject ?? ""}
+                      content={selectedProspection.email_content ?? ""}
+                      companyName={company.name ?? ""}
+                      companyId={id}
+                      auditId={selectedAudit.id}
+                      previous={previous?.id ?? null}
+                      previousRecipient={previous?.recipient_email ?? null}
+                      initialRecipient={initials[0]?.recipient_email ?? null}
+                      reportDefault={previous && previous.sequence_number > 1 ? !!previous.client_report_path : !!selectedProspection.sent_client_report_attached}
+                      proposalDefault={previous ? !!previous.attachment_url : !!selectedProspection.sent_attachment_url}
+                      hasFollowUp={!!latestSentFollowUp}
+                      answered={!!selectedProspection.replied_at}
+                      hasEvidence={!!previous || !!selectedProspection.smtp_message_id}
+                      unresolved={!!attempts?.error || !!attempts?.data?.length}
                       auditPdfSource={selectedFullAudit
                         ? auditReportSource(selectedProspection, company.name || "Entreprise", selectedFullAudit)
                         : null}
                       proposalPdfSource={proposalPdfSource(selectedProspection, company, selectedFullAudit)}
-                      prospectionId={
-                        selectedProspection.id
-                      }
-                      status={
-                        selectedProspection.status
-                      }
-                      recipientEmail={
-                        selectedProspection.recipient_email ||
-                        company.email ||
-                        null
-                      }
-                      attachmentUrl={
-                        selectedProspection.attachment_url
-                      }
-                      sentAt={
-                        selectedProspection.sent_at
-                      }
-                    followUpAt={
-                        selectedProspection.follow_up_at
-                      }
-                      proposalType={
-                        selectedProspection.proposal_type ??
-                        recommendedProposalType
-                      }
+                      prospectionId={selectedProspection.id}
+                      status={selectedProspection.status}
+                      recipientEmail={selectedProspection.recipient_email}
+                      attachmentUrl={selectedProspection.attachment_url}
+                      sentAt={selectedProspection.sent_at}
+                      followUpAt={selectedProspection.follow_up_at}
                     />
                     <TestHistory key={selectedProspection.id} id={selectedProspection.id} />
                     <AuditProspectionFollowUp
