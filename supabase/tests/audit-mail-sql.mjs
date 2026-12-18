@@ -1,3 +1,4 @@
+import {matrix} from "./audit-mail-matrix.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -115,7 +116,10 @@ test("Réservation commerciale sur deux sessions, révision, historique, archiva
   assert.equal(await run("reserve",key),false)
   assert.equal(await run("edit"),false)
   assert.ok(await run("check",key))
+  assert.equal(await run("check",key,second),false)
   assert.ok(await run("accepted",key,db,{messageId:"simulation"}))
+  assert.ok(await run("accepted",key,second,{messageId:"simulation"}))
+  assert.equal(await run("accepted",key,second,{messageId:"autre"}),false)
   assert.equal(await run("reserve",randomUUID()),false)
   assert.ok(await run("archive",key));assert.ok(await run("archive",key,second))
   assert.equal(await run("reserve",randomUUID()),false)
@@ -128,7 +132,7 @@ test("Réservation commerciale sur deux sessions, révision, historique, archiva
   assert.equal((await row()).status,"sent")
   rev=(await row()).rev
   const resend=randomUUID()
-  assert.ok(await run("reserve",resend));assert.ok(await run("accepted",resend))
+  assert.ok(await run("reserve",resend));assert.ok(await run("check",resend));assert.ok(await run("accepted",resend))
   assert.ok(await run("archive",resend))
   const messages=(await db.query("select * from audit_prospection_messages order by sequence_number")).rows
   assert.deepEqual(messages[0],first);assert.equal(messages.length,2)
@@ -152,6 +156,7 @@ test("Réservation commerciale sur deux sessions, révision, historique, archiva
   assert.ok(await run("failed",rejected))
   assert.equal(await run("reserve",rejected),false)
   const lost=randomUUID()
-  assert.ok(await run("reserve",lost));assert.ok(await run("uncertain",lost))
+  assert.ok(await run("reserve",lost));assert.ok(await run("check",lost));assert.ok(await run("uncertain",lost))
   assert.equal(await run("reserve",randomUUID()),false)
+  await matrix(t,db,second)
 })

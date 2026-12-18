@@ -107,6 +107,7 @@ const p = {
 let run = null,
   posts = 0;
 const prospects = [p];
+const attempts=[], internal=[];
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, local);
   const table = u.pathname.split("/").pop();
@@ -115,7 +116,7 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === "/auth/v1/user") return reply({ id: "local" });
   if (table === "website_audit_run") return reply({ acquired: false, run });
   let rows =
-    { companies,audit_prospection_messages:entries, website_audits: audits, audit_prospections: prospects }[
+    { companies,audit_mail_attempts:attempts,commercial_email_tests:internal,audit_prospection_messages:entries, website_audits: audits, audit_prospections: prospects }[
       table
     ] || [];
   for (const [key, value] of u.searchParams) {
@@ -318,7 +319,20 @@ try {
     assert.ok((await form.innerText()).includes(p.recipient_email))
     await snap("renvoi",review)
     await btn("Annuler").click()
-    p.status="ready"
+    Object.assign(p,{status:"follow_up",follow_up_at:"2020-01-01T10:00:00Z"})
+    for(const [journal,status] of [[attempts,"accepted"],[internal,"uncertain"]]){
+      journal.push({prospection_id:p.id,status,smtp_started_at:audit.created_at})
+      await open()
+      const warning=page.getByText(/Envois et tests bloqués/)
+      await warning.waitFor()
+      assert.ok(await btn("Préparer la 1re relance").isDisabled())
+      assert.equal(await form.count(),0)
+      await snap("blocage-"+status,warning)
+      journal.length=0
+    }
+    await open()
+    assert.ok(await btn("Préparer la 1re relance").isEnabled())
+    Object.assign(p,{status:"ready",follow_up_at:null})
     await open()
     await page.getByText(/Statut incohérent/).waitFor()
     assert.equal(await form.count(),0)

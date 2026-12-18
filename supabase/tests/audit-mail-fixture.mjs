@@ -18,7 +18,7 @@ export function journal(row,history,state={}){
     if(action==="archive"){
       if(state.archiveFailure)return {error:true};
       const d=active.p_data;
-      history.push({htmlContent:d.html,recipient:d.recipient,attachmentUrl:d.proposal});
+      history.push({emailContent:d.body,htmlContent:d.html,recipient:d.recipient,attachmentUrl:d.proposal});
       if(!row.sent_at){row.sent_at=new Date().toISOString();row.status="sent"}
       row.updated_at=new Date().toISOString();
       active=null;

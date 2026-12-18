@@ -13,6 +13,8 @@ import {
 } from "next/navigation";
 
 type AuditProspectionFollowUpProps = {
+  revision?: string;
+  unresolved?: boolean;
   dot?: {url:string;revision:string};
   prospectionId: string;
 
@@ -61,7 +63,7 @@ type ApiResult = {
 };
 
 export default function AuditProspectionFollowUp({
-  dot,
+  dot, revision, unresolved,
   prospectionId,
   status,
   sentAt,
@@ -538,7 +540,7 @@ export default function AuditProspectionFollowUp({
 
             body:
               JSON.stringify({
-                ...(dot ? {action:"sendFollow",revision:dot.revision,number:generatedFollowUp.number,previousMessageId:generatedFollowUp.previousMessageId}:{}),
+                ...(dot ? {action:"sendFollow",revision:dot.revision,number:generatedFollowUp.number,previousMessageId:generatedFollowUp.previousMessageId}:{revision,due:followUpAt,previousMessageId:generatedFollowUp.previousMessageId,attempt:crypto.randomUUID()}),
                 confirmedRecipientEmail:
                   recipientEmail,
 
@@ -594,7 +596,7 @@ export default function AuditProspectionFollowUp({
       );
 
       setMessage(
-        dot ? "Relance acceptée par Exchange. Livraison non confirmée. Suivi proposé à J+7." : `Relance ${sequenceNumber} envoyée avec succès. Une nouvelle date de suivi a été proposée à J+7.`
+        dot ? "Relance acceptée par Exchange. Livraison non confirmée. Suivi proposé à J+7." : `Relance ${sequenceNumber} acceptée par Exchange. Livraison non confirmée. Une nouvelle date de suivi a été proposée à J+7.`
       );
 
       router.refresh();
@@ -819,7 +821,7 @@ export default function AuditProspectionFollowUp({
                     generateFollowUp
                   }
                   disabled={
-                    isGenerating ||
+                    unresolved || isGenerating ||
                     isSending
                   }
                   className="mt-4 inline-flex items-center justify-center rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
@@ -953,11 +955,11 @@ export default function AuditProspectionFollowUp({
 
                 <CommercialTestButton
                   url={dot?.url ?? "/api/audit-prospections/"+prospectionId+"/follow-up/send"}
-                  disabled={isSending || isGenerating || !generatedFollowUp.subject.trim() ||
+                  disabled={unresolved || isSending || isGenerating || !generatedFollowUp.subject.trim() ||
                     !generatedFollowUp.emailContent.trim() || !generatedFollowUp.recipientEmail?.trim()}
                   payload={{
                     ...(dot ? {action:"sendFollow",revision:dot.revision,number:generatedFollowUp.number,
-                      previousMessageId:generatedFollowUp.previousMessageId} : {}),
+                      previousMessageId:generatedFollowUp.previousMessageId} : {revision,due:followUpAt,previousMessageId:generatedFollowUp.previousMessageId}),
                     confirmedRecipientEmail:generatedFollowUp.recipientEmail?.trim(),
                     subject:generatedFollowUp.subject.trim(), emailContent:generatedFollowUp.emailContent.trim(),
                   }} />
@@ -967,7 +969,7 @@ export default function AuditProspectionFollowUp({
                     sendFollowUp
                   }
                   disabled={
-                    isSending ||
+                    unresolved || isSending ||
                     isGenerating ||
                     !generatedFollowUp
                       .subject

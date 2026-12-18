@@ -1,3 +1,4 @@
+import { deliverAuditMail } from "@/lib/audit-mail-delivery";
 import { commercialTest, refused, testAccess } from "@/lib/commercial-test-email";
 import { reservedRecipient } from "@/lib/test-address";
 import { composeCommercialEmail, SIGNATURE_LOGO_CID, SIGNATURE_LOGO_FILE } from "@/lib/email-signature";
@@ -8,7 +9,6 @@ import {
 } from "next/server";
 import nodemailer from "nodemailer";
 import {
-  createFollowUpAuditProspectionMessage,
   getLatestAuditProspectionMessage,
 } from "@/lib/audit-prospection-messages";
 import {
@@ -26,6 +26,10 @@ type RouteContext = {
 };
 type SendRequestBody = {
   test?: unknown;
+  attempt?: unknown;
+  revision?: unknown;
+  due?: unknown;
+  previousMessageId?: unknown;
   confirmedRecipientEmail?: unknown;
   subject?: unknown;
   emailContent?: unknown;
@@ -113,7 +117,7 @@ export async function POST(
   context: RouteContext
 ) {
   const testing = request.method === "PUT";
-  if (testing && !(await testAccess(request))) return refused("Accès refusé.",403);
+  if (!(await testAccess(request))) return refused("Accès refusé.",403);
   try {
     const smtpHost =
       process.env
@@ -598,7 +602,16 @@ export async function POST(
         }
       );
     }
-    if (testing) return commercialTest(body?.test, {
+    if (!body || body.revision !== prospection.updated_at || body.due !== prospection.follow_up_at ||
+      body.previousMessageId !== (latestMessage?.id ?? null))
+      return refused("La relance ou le dossier a changé. Rechargez la fiche.");
+    const auditContext = {
+      mode: "follow_up", company: prospection.company_id, audit: prospection.website_audit_id,
+      due: prospection.follow_up_at, previous: latestMessage?.id ?? null,
+      recipient: recipientEmails.join(", "), subject,
+    };
+    if (testing) return commercialTest(body.test, {
+      auditContext,
       id, companyId:prospection.company_id, revision:prospection.updated_at, kind:"audit_follow",
       recipients:recipientEmails, subject, html:htmlContent, text:textContent,
     });
@@ -647,7 +660,7 @@ export async function POST(
             "TLSv1.2",
         },
       });
-    await transporter.verify();
+
 
     const threadMessageId =
       latestMessage
@@ -660,8 +673,22 @@ export async function POST(
     if (!(await allowedToSend(prospection.id, recipientEmails))) {
       return NextResponse.json({ success: false, message: stopWarning }, { status: 409 });
     }
-    const sendResult =
-      await transporter.sendMail({
+    return await deliverAuditMail({
+      id, revision: prospection.updated_at, attempt: body.attempt, recipients: recipientEmails,
+      payload: { ...auditContext, body: emailContent, html: htmlContent, text: textContent, threadMessageId },
+      prepare: async () => { await transporter.verify(); },
+      receipt: async (messageId) => {
+        const [latest, updated] = await Promise.all([
+          getLatestAuditProspectionMessage(id),
+          supabaseAdmin.from("audit_prospections").select("*").eq("id", id).maybeSingle(),
+        ]);
+        if (!latest || latest.smtp_message_id !== messageId || !updated.data) return {};
+        return {
+          sentAt: latest.sent_at, nextFollowUpAt: updated.data.follow_up_at,
+          sequenceNumber: latest.sequence_number, prospection: updated.data,
+        };
+      },
+      submit: () => transporter.sendMail({
         from: {
           name:
             smtpFromName,
@@ -725,295 +752,9 @@ export async function POST(
           "X-LBMedia-Message-Type":
             "follow-up",
         },
-      });
-    const accepted =
-      sendResult.accepted.map(
-        (address) =>
-          normalizeEmail(
-            String(
-              address
-            )
-          )
-      );
-    const rejectedRecipients =
-      recipientEmails.filter(
-        (recipient) =>
-          !accepted.includes(
-            recipient
-          )
-      );
-    if (
-      rejectedRecipients.length >
-      0
-    ) {
-      console.error(
-        "SMTP n'a pas accepté tous les destinataires de la relance",
-        {
-          prospectionId:
-            prospection.id,
-          recipientEmails,
-          rejectedRecipients,
-          accepted:
-            sendResult.accepted,
-          rejected:
-            sendResult.rejected,
-          response:
-            sendResult.response,
-        }
-      );
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            `Le serveur SMTP n’a pas confirmé l’acceptation de tous les destinataires (${rejectedRecipients.join(
-              ", "
-            )}). La relance n’a pas été archivée.`,
-          messageId:
-            sendResult.messageId,
-        },
-        {
-          status: 502,
-        }
-      );
-    }
-    const sentAt =
-      new Date()
-        .toISOString();
-    const {
-      error: auditStatusError,
-    } = await supabaseAdmin
-      .from(
-        "website_audits"
-      )
-      .update({
-        status: "followed_up",
-      })
-      .eq(
-        "id",
-        prospection.website_audit_id
-      )
-      .neq(
-        "status",
-        "completed"
-      );
-    if (auditStatusError) {
-      console.error(
-        "Relance envoyée mais statut de l’audit non mis à jour",
-        {
-          prospectionId:
-            prospection.id,
-          auditId:
-            prospection.website_audit_id,
-          error:
-            auditStatusError.message,
-        }
-      );
-    }
-    let archivedMessage:
-      | Awaited<
-          ReturnType<
-            typeof createFollowUpAuditProspectionMessage
-          >
-        >
-      | null = null;
-    try {
-      archivedMessage =
-        await createFollowUpAuditProspectionMessage({
-          auditProspectionId:
-            prospection.id,
-          recipientEmail:
-            recipientEmails.join(
-              ", "
-            ),
-          subject,
-          emailContent,
-          htmlContent,
-          attachmentUrl:
-            null,
-          smtpMessageId:
-            sendResult.messageId ??
-            null,
-          sentAt,
-        });
-    } catch (
-      historyError
-    ) {
-      console.error(
-        "Relance envoyée mais historique commercial non créé",
-        {
-          prospectionId:
-            prospection.id,
-          messageId:
-            sendResult.messageId,
-          sentAt,
-          error:
-            historyError instanceof Error
-              ? historyError.message
-              : historyError,
-        }
-      );
-    }
-    /**
- * Après l'envoi d'une relance, on prépare automatiquement*
- * le prochain point de suivi à J+7.*
- *
- * Laurent pourra modifier cette date directement dans*
- * le bloc Suivi commercial.*
- */
-    const nextFollowUpDate =
-      new Date(sentAt);
-    nextFollowUpDate.setDate(
-      nextFollowUpDate.getDate() +
-        7
-    );
-    const nextFollowUpAt =
-      nextFollowUpDate.toISOString();
-    const {
-      data:
-        updated,
-      error:
-        updateError,
-    } = await supabaseAdmin
-      .from(
-        "audit_prospections"
-      )
-      .update({
-        status:
-          "follow_up",
-        follow_up_at:
-          nextFollowUpAt,
-        updated_at:
-          sentAt,
-      })
-      .eq(
-        "id",
-        prospection.id
-      )
-      .eq(
-        "status",
-        "follow_up"
-      )
-      .eq(
-        "follow_up_at",
-        prospection.follow_up_at
-      )
-      .select("\*")
-      .maybeSingle();
-    if (
-      updateError ||
-      !updated
-    ) {
-      console.error(
-        "Relance envoyée mais prochaine date de suivi non enregistrée",
-        {
-          prospectionId:
-            prospection.id,
-          messageId:
-            sendResult.messageId,
-          sentAt,
-          error:
-            updateError
-              ?.message ??
-            "Mise à jour refusée.",
-        }
-      );
-      return NextResponse.json(
-        {
-          success: false,
-          sent: true,
-          archived:
-            Boolean(
-              archivedMessage
-            ),
-          message:
-            "La relance a été acceptée par le serveur SMTP, mais LBMedia Office n’a pas réussi à enregistrer la prochaine date de suivi. Ne renvoyez pas l’email.",
-          messageId:
-            sendResult.messageId,
-          sentAt,
-        },
-        {
-          status: 500,
-        }
-      );
-    }
-    if (!archivedMessage) {
-      return NextResponse.json(
-        {
-          success: false,
-          sent: true,
-          archived:
-            false,
-          message:
-            "La relance a été envoyée et le suivi a été reprogrammé, mais son archivage détaillé a échoué. Ne renvoyez pas l’email.",
-          messageId:
-            sendResult.messageId,
-          sentAt,
-          nextFollowUpAt,
-        },
-        {
-          status: 500,
-        }
-      );
-    }
-    console.info(
-      "Relance prospection envoyée",
-      {
-        prospectionId:
-          prospection.id,
-        companyId:
-          prospection.company_id,
-        auditId:
-          prospection.website_audit_id,
-        recipient:
-          recipientEmail,
-        sentAt,
-        nextFollowUpAt,
-        messageId:
-          sendResult.messageId,
-        sequenceNumber:
-          archivedMessage.sequence_number,
-        accepted:
-          sendResult.accepted,
-        rejected:
-          sendResult.rejected,
-        response:
-          sendResult.response,
-      }
-    );
-    return NextResponse.json({
-      success: true,
-      message:
-        "Relance envoyée avec succès.",
-      sentAt,
-      nextFollowUpAt,
-      messageId:
-        sendResult.messageId,
-      sequenceNumber:
-        archivedMessage.sequence_number,
-      recipientEmail:
-        recipientEmails.join(
-          ", "
-        ),
-      recipientEmails,
-      prospection:
-        updated,
+      }),
     });
-  } catch (error) {
-    console.error(
-      "Erreur envoi relance prospection",
-      error
-    );
-    return NextResponse.json(
-      {
-        success: false,
-        message:
-          error instanceof Error
-            ? error.message
-            : "Une erreur est survenue pendant l’envoi de la relance.",
-      },
-      {
-        status: 500,
-      }
-    );
+  } catch {
+    return refused("Relance interrompue. Vérifiez le journal avant toute nouvelle tentative.", 500);
   }
 }

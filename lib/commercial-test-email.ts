@@ -17,6 +17,8 @@ type Prepared = {
   html: string;
   text: string;
   pdfs?: Pdf[];
+  auditContext?: Record<string,unknown>;
+  recheckDocuments?: () => Promise<void>;
 };
 
 export function refused(message: string, status = 409) {
@@ -67,7 +69,7 @@ export async function commercialTest(input: unknown, mail: Prepared) {
   const files = attachments.map(file => ({
     name: file.filename, type: file.contentType, bytes: file.content.length, sha256: hash(file.content),
   }));
-  const data = { company: company.data.name, actor, kind, recipient: recipients.join(", "), subject, text, html, files };
+  const data = { auditContext: mail.auditContext, company: company.data.name, actor, kind, recipient: recipients.join(", "), subject, text, html, files };
   const key = params.stage === "prepare" ? randomUUID() : params.key;
   if (typeof key !== "string" || !/^[a-f0-9-]{36}$/.test(key)) return refused("Confirmation invalide.");
   const fingerprint = hash(JSON.stringify([id,revision,last,key,data]));
@@ -100,6 +102,16 @@ export async function commercialTest(input: unknown, mail: Prepared) {
       await finish("failed",{reason:"blocked"});
       return refused(stopWarning);
     }
+    if (kind !== "dot" && kind !== "dot_follow") {
+      await mail.recheckDocuments?.();
+      const check = await supabaseAdmin.rpc("audit_mail_action", {
+        p_id:id, p_action:"check_test", p_attempt:key, p_revision:revision, p_data:{fingerprint},
+      });
+      if (check.error || check.data !== true) {
+        await finish("failed",{reason:"blocked"});
+        return refused("Dossier modifié ou opération en cours. Aucun test envoyé.");
+      }
+    }
     started = true;
     // Aucune reprise d'enveloppe, d'en-têtes ou de fil de la démarche commerciale.
     const info = await transport.sendMail({
@@ -115,9 +127,10 @@ export async function commercialTest(input: unknown, mail: Prepared) {
     if (!ok) return refused(uncertain,502);
     return Response.json({success:true,message:"Test accepté par Exchange pour " + testAddress + ". Suivi commercial inchangé."});
   } catch (error) {
-    const code = error instanceof Error && "responseCode" in error ? Number(error.responseCode) : null;
+    const code = error && typeof error==="object" && "responseCode" in error ? Number(error.responseCode) : null;
     const failed = !started || (code !== null && code >= 400 && code < 600);
     const saved = await finish(failed ? "failed" : "uncertain",{started,code});
+    if (!started && saved) return refused("Test bloqué avant SMTP. Vérifiez le dossier et les documents.");
     return refused(failed && saved ? "Test non accepté par Exchange." : uncertain,502);
   }
 }

@@ -126,7 +126,9 @@ test("Parcours historique après audit, envoi OVH simulé et refus des dossiers 
   const reply = await follow.POST(
     new Request("http://localhost", {
       method: "POST",
+      headers:{"Content-Type":"application/json"},
       body: JSON.stringify({
+        ...confirmation(p),due:p.follow_up_at,previousMessageId:null,
         subject: "Suivi",
         confirmedRecipientEmail: p.recipient_email,
         emailContent: "Bonjour, un échange ?\n\n" + optOut,
@@ -374,6 +376,7 @@ test(
       ),
     );
     await exec(fs.readFileSync("supabase/migrations/20261216210000_commercial_email_tests.sql","utf8"));
+    await exec(fs.readFileSync("supabase/migrations/20261218200000_audit_mail_attempts.sql","utf8"));
     const tests = [];
     let testFault = "";
     const from = table => ({

@@ -26,7 +26,7 @@ function fixture(mode="initial"){
     },
     storage:{from:()=>({upload:async(...a)=>{state.uploads.push(a);return {}}})},
     async rpc(name,input){
-      if(name==="audit_mail_action")return action(input);
+      if(name==="audit_mail_action")return input.p_action==="check_test"?{data:true}:action(input);
       if(name==="prospection_allowed"){
         assert.equal(input.p_to,row.recipient_email);
         return {data:state.allowed};
@@ -51,7 +51,7 @@ function fixture(mode="initial"){
       loadAuditReport:async()=>({filename:"rapport.pdf",buffer:Buffer.from("%PDF-1.4 rapport"),preview:"a"})},
     "node:fs/promises":{readFile:async()=>Buffer.from("logo")},
     "node:path":require("node:path"),
-    nodemailer:{createTransport:()=>({verify:async()=>{},sendMail:async m=>{
+    nodemailer:{createTransport:()=>({verify:async()=>{if(state.replacePdf) state.bytes+=" modifié après réservation"},sendMail:async m=>{
       state.mail.push(m);
       if(state.fail)throw new Error("timeout");
       return {accepted:[typeof m.to==="string"?m.to:row.recipient_email],rejected:[],messageId:"simulation"};
@@ -61,7 +61,7 @@ function fixture(mode="initial"){
   const route=load("app/api/audit-prospections/[id]/"+(mode==="follow"?"follow-up/":"")+"send/route.ts");
   async function send(test,extra={},method=test?"PUT":"POST"){
     const input={confirmedRecipientEmail:row.recipient_email,
-      ...(mode==="follow"?{subject:"Relance",emailContent:"Bonjour,\nUn échange ?"}:
+      ...(mode==="follow"?{...confirmation(row),due:row.follow_up_at,previousMessageId:null,subject:"Relance",emailContent:"Bonjour,\nUn échange ?"}:
         {sendMode:mode,...confirmation(row,true,mode==="initial")}),
       test,...extra};
     const res=await route[method](new Request("http://localhost",{method,headers:{"Content-Type":"application/json"},
@@ -166,3 +166,14 @@ test("Double clic, deux confirmations, timeout et archivage interrompu",async()=
    if(failure){assert.equal(state.phase,failure==="fail"?"uncertain":"accepted");assert.equal((await send()).code,409);assert.equal(state.mail.length,1)}
  }
 })
+
+for(const internal of [false,true]){
+  test("Changement du PDF après réservation, avant SMTP | SMTP 0 | test="+internal,async()=>{
+    const {state,send}=fixture("resend");
+    const approval=internal?confirm(await send(prepare)):undefined;
+    state.replacePdf=true;
+    assert.equal((await send(approval)).code,409);
+    assert.equal(state.mail.length,0);
+    assert.equal(internal?state.entries[0].status:state.phase,"failed");
+  });
+}

@@ -114,9 +114,19 @@ export default async function CompanyPage({
 
   const initials = prospectionMessages.filter(m => m.message_type === "initial");
   const previous = initials.at(-1);
-  const attempts = selectedProspection ? await supabaseAdmin.from("audit_mail_attempts")
-    .select("status").eq("prospection_id", selectedProspection.id)
-    .in("status", ["pending","uncertain","accepted"]).limit(1) : null;
+  const [attempts, internal] = selectedProspection ? await Promise.all([
+    supabaseAdmin.from("audit_mail_attempts").select("status,smtp_started_at")
+      .eq("prospection_id", selectedProspection.id).in("status", ["pending","uncertain","accepted"]).limit(1),
+    supabaseAdmin.from("commercial_email_tests").select("status,smtp_started_at")
+      .eq("prospection_id", selectedProspection.id).in("status", ["pending","uncertain"]).limit(1),
+  ]) : [];
+  const active = attempts?.data?.[0] ?? internal?.data?.[0];
+  const mailBlock = attempts?.error || internal?.error
+    ? "Vérification du journal impossible."
+    : active?.status === "accepted" ? "Acceptation Exchange enregistrée. Archivage à vérifier."
+    : active?.status === "uncertain" ? "Résultat SMTP à vérifier dans Exchange."
+    : active ? (active.smtp_started_at ? "Opération SMTP en cours ou interrompue." : "Opération réservée.")
+    : null;
 
   const latestSentFollowUp =
     [...prospectionMessages]
@@ -523,7 +533,7 @@ export default async function CompanyPage({
                       hasFollowUp={!!latestSentFollowUp}
                       answered={!!selectedProspection.replied_at}
                       hasEvidence={!!previous || !!selectedProspection.smtp_message_id}
-                      unresolved={!!attempts?.error || !!attempts?.data?.length}
+                      unresolved={!!mailBlock}
                       auditPdfSource={selectedFullAudit
                         ? auditReportSource(selectedProspection, company.name || "Entreprise", selectedFullAudit)
                         : null}
@@ -536,7 +546,12 @@ export default async function CompanyPage({
                       followUpAt={selectedProspection.follow_up_at}
                     />
                     <TestHistory key={selectedProspection.id} id={selectedProspection.id} />
+                    {mailBlock && <p role="status" className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+                      {mailBlock} Envois et tests bloqués pour cette prospection. Vérifiez le journal avant de poursuivre.
+                    </p>}
                     <AuditProspectionFollowUp
+                      unresolved={!!mailBlock}
+                      revision={selectedProspection.updated_at}
                       prospectionId={
                         selectedProspection.id
                       }

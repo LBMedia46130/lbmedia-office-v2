@@ -1,3 +1,4 @@
+import { deliverAuditMail } from "@/lib/audit-mail-delivery";
 import { createHash } from "node:crypto";
 import {
   commercialTest,
@@ -572,9 +573,50 @@ export async function POST(request: Request, context: RouteContext) {
         { status: error.status },
       );
     }
+    const auditContext = {
+      company: prospection.company_id,
+      audit: prospection.website_audit_id,
+      name: body.companyName,
+      mode: sendMode,
+      previous: body.previous,
+      recipient: recipientEmails.join(", "),
+      subject,
+      draftSubject: prospection.subject,
+      content: prospection.email_content,
+      sourcePdf: requiresPdf ? prospection.attachment_url : null,
+      ...(requiresPdf
+        ? {
+            proposalType: prospection.proposal_type,
+            before: securityCheck.before_image_url,
+            after: securityCheck.after_image_url,
+          }
+        : {}),
+    };
+    const recheckDocuments = async () => {
+      if (clientReportBuffer) {
+        const document = await loadAuditReport(prospection);
+        verifyPdfPreview(document, body.auditPreview);
+        if (!document.buffer.equals(clientReportBuffer))
+          throw Error("Rapport modifié");
+      }
+      if (proposalAttachment && attachmentUrl) {
+        const document = await loadProposalPdf({
+          ...prospection,
+          proposal_type: proposalType,
+          attachment_url: attachmentUrl,
+          before_image_url: securityCheck.before_image_url,
+          after_image_url: securityCheck.after_image_url,
+        });
+        verifyPdfPreview(document, body.proposalPreview);
+        if (!document.buffer.equals(proposalAttachment.content))
+          throw Error("Proposition modifiée");
+      }
+    };
     if (testing)
       return commercialTest(body?.test, {
         id,
+        auditContext,
+        recheckDocuments,
         companyId: prospection.company_id,
         revision: prospection.updated_at,
         kind: isResend ? "resend" : "audit",
@@ -590,21 +632,7 @@ export async function POST(request: Request, context: RouteContext) {
         ],
       });
     const attempt = body.attempt;
-    if (typeof attempt !== "string" || !/^[0-9a-f-]{36}$/i.test(attempt))
-      return refused("Confirmation absente. Rechargez la fiche.");
-    const transition = async (
-      action: string,
-      data: Record<string, unknown> = {},
-    ) => {
-      const result = await supabaseAdmin.rpc("audit_mail_action", {
-        p_id: id,
-        p_attempt: attempt,
-        p_action: action,
-        p_revision: prospection.updated_at,
-        p_data: data,
-      });
-      return !result.error && result.data === true;
-    };
+    if (typeof attempt !== "string") return refused("Confirmation absente.");
     const files = [];
     if (proposalAttachment) files.push(proposalAttachment);
     if (clientReportBuffer && clientReportFilename)
@@ -615,7 +643,6 @@ export async function POST(request: Request, context: RouteContext) {
       });
     const logo = await signatureLogo();
     const transporter = exchangeTransport(config);
-    await transporter.verify();
     if (!(await allowedToSend(id, recipientEmails)))
       return refused(stopWarning);
     const folder = prospection.company_id + "/" + id + "/";
@@ -628,144 +655,84 @@ export async function POST(request: Request, context: RouteContext) {
     const proposal = proposalPath
       ? privateProposalReference(proposalPath, "archive")
       : null;
-    const reserved = await transition("reserve", {
-      company: prospection.company_id,
-      audit: prospection.website_audit_id,
-      name: body.companyName,
-      mode: sendMode,
-      previous: body.previous,
-      recipient: recipientEmails.join(", "),
-      subject,
-      body: emailContent,
-      html: htmlContent,
-      text: textContent,
-      report,
-      proposal,
-      files: files.map((f) => ({
-        name: f.filename,
-        sha256: createHash("sha256").update(f.content).digest("hex"),
-      })),
-    });
-    if (!reserved)
-      return refused(
-        "Envoi bloqué. Vérifiez le suivi, les oppositions et les opérations en cours avant de recharger la fiche.",
-      );
-    let submitted = false;
-    const uncertain =
-      "Résultat à vérifier dans Exchange et le journal. Ne renvoyez pas ce message.";
-    try {
-      // Même tampon pour l’archive privée et SMTP. Jamais d’écrasement.
-      const upload = async (path: string, bytes: Buffer) => {
-        const { error } = await supabaseAdmin.storage
-          .from(PRIVATE_PROSPECTION_PDF_BUCKET)
-          .upload(path, bytes, {
-            contentType: "application/pdf",
-            cacheControl: "3600",
-            upsert: false,
-          });
-        if (error) throw Error("Archive indisponible");
-      };
-      if (report && clientReportBuffer)
-        await upload(report, clientReportBuffer);
-      if (proposalPath && proposalAttachment)
-        await upload(proposalPath, proposalAttachment.content);
-      if (
-        !(await allowedToSend(id, recipientEmails)) ||
-        !(await transition("check"))
-      ) {
-        await transition("failed");
-        return refused(stopWarning);
-      }
-      const attachments: Parameters<
-        typeof transporter.sendMail
-      >[0]["attachments"] = [
-        ...files,
-        {
-          filename: SIGNATURE_LOGO_FILE,
-          content: logo,
-          contentType: "image/png",
-          cid: SIGNATURE_LOGO_CID,
-          contentDisposition: "inline",
-        },
-      ];
-      submitted = true;
-      const sendResult = await transporter.sendMail({
-        from: {
-          name: smtpFromName,
-          address: smtpUser,
-        },
-        to:
-          recipientEmails.length === 1 && recipientName
-            ? {
-                name: recipientName,
-                address: recipientEmails[0],
-              }
-            : recipientEmails,
-        replyTo: smtpUser,
-        subject,
-        text: textContent,
+    const attachments: Parameters<
+      typeof transporter.sendMail
+    >[0]["attachments"] = [
+      ...files,
+      {
+        filename: SIGNATURE_LOGO_FILE,
+        content: logo,
+        contentType: "image/png",
+        cid: SIGNATURE_LOGO_CID,
+        contentDisposition: "inline",
+      },
+    ];
+    return await deliverAuditMail({
+      id,
+      revision: prospection.updated_at,
+      attempt,
+      recipients: recipientEmails,
+      payload: {
+        ...auditContext,
+        body: emailContent,
         html: htmlContent,
-        attachments,
-        headers: {
-          "X-LBMedia-Office": "audit-prospection",
-          "X-LBMedia-Prospection-ID": prospection.id,
-          "X-LBMedia-Company-ID": prospection.company_id,
-          "X-LBMedia-Audit-ID": prospection.website_audit_id,
-          "X-LBMedia-Proposal-Type": proposalType,
-          "X-LBMedia-Client-Report": attachClientReport
-            ? "attached"
-            : "not-attached",
-        },
-      });
-
-      const accepted = sendResult.accepted.map((address) =>
-        normalizeEmail(String(address)),
-      );
-      const complete = recipientEmails.every((email) =>
-        accepted.includes(email),
-      );
-      const outcome = complete
-        ? "accepted"
-        : accepted.length
-          ? "uncertain"
-          : "failed";
-      if (
-        !(await transition(outcome, {
-          messageId: sendResult.messageId ?? null,
-        }))
-      )
-        return refused(uncertain, 502);
-      if (!complete)
-        return refused(
-          accepted.length
-            ? uncertain
-            : "Exchange a refusé les destinataires. Aucun envoi accepté.",
-          502,
-        );
-      if (!(await transition("archive")))
-        return refused(
-          "Message accepté par Exchange, archivage à vérifier. Ne renvoyez pas ce message.",
-          502,
-        );
-      return NextResponse.json({
-        success: true,
-        resend: isResend,
-        messageId: sendResult.messageId,
-        recipientEmail: recipientEmails.join(", "),
-        pdfAttached: files.length > 0,
-        message:
-          "Message accepté par Exchange. La livraison au destinataire reste à confirmer.",
-      });
-    } catch {
-      // Si l’acceptation est déjà inscrite, cette transition ne peut pas l’effacer.
-      await transition(submitted ? "uncertain" : "failed").catch(() => false);
-      return refused(
-        submitted
-          ? uncertain
-          : "Préparation interrompue avant SMTP. Vérifiez le journal.",
-        502,
-      );
-    }
+        text: textContent,
+        report,
+        proposal,
+        files: files.map((f) => ({
+          name: f.filename,
+          sha256: createHash("sha256").update(f.content).digest("hex"),
+        })),
+      },
+      prepare: async () => {
+        await transporter.verify();
+        // Même tampon pour l’archive privée et SMTP. Jamais d’écrasement.
+        const upload = async (path: string, bytes: Buffer) => {
+          const { error } = await supabaseAdmin.storage
+            .from(PRIVATE_PROSPECTION_PDF_BUCKET)
+            .upload(path, bytes, {
+              contentType: "application/pdf",
+              cacheControl: "3600",
+              upsert: false,
+            });
+          if (error) throw Error("Archive indisponible");
+        };
+        if (report && clientReportBuffer)
+          await upload(report, clientReportBuffer);
+        if (proposalPath && proposalAttachment)
+          await upload(proposalPath, proposalAttachment.content);
+        await recheckDocuments();
+      },
+      submit: () =>
+        transporter.sendMail({
+          from: {
+            name: smtpFromName,
+            address: smtpUser,
+          },
+          to:
+            recipientEmails.length === 1 && recipientName
+              ? {
+                  name: recipientName,
+                  address: recipientEmails[0],
+                }
+              : recipientEmails,
+          replyTo: smtpUser,
+          subject,
+          text: textContent,
+          html: htmlContent,
+          attachments,
+          headers: {
+            "X-LBMedia-Office": "audit-prospection",
+            "X-LBMedia-Prospection-ID": prospection.id,
+            "X-LBMedia-Company-ID": prospection.company_id,
+            "X-LBMedia-Audit-ID": prospection.website_audit_id,
+            "X-LBMedia-Proposal-Type": proposalType,
+            "X-LBMedia-Client-Report": attachClientReport
+              ? "attached"
+              : "not-attached",
+          },
+        }),
+    });
   } catch {
     return refused(
       "Envoi interrompu. Consultez le journal avant toute nouvelle tentative.",
