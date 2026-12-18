@@ -90,7 +90,7 @@ export async function POST(request: Request, { params }: Params) {
       p_data: data,
     });
     if (result.error || !result.data)
-      throw Error(result.error?.message === "blocked" ? "blocked" : "stale");
+      throw Error(result.error?.message === "pending" ? "pending" : result.error?.message === "blocked" ? "blocked" : "stale");
     return result.data as string;
   };
   const refresh = () => {
@@ -99,7 +99,9 @@ export async function POST(request: Request, { params }: Params) {
   };
   const conflict = (e: unknown) =>
     failure(
-      e instanceof Error && e.message === "blocked"
+      e instanceof Error && e.message === "pending"
+        ? "Envoi ou test en cours ou à vérifier dans Exchange. Ne renvoyez pas le message."
+        : e instanceof Error && e.message === "blocked"
         ? stopWarning
         : "La fiche a changé ou l’enregistrement a échoué. Rechargez la page.",
       409,
@@ -317,9 +319,9 @@ export async function POST(request: Request, { params }: Params) {
     const rejected =
       !accepted &&
       (!started ||
-        (e instanceof Error &&
+        (e !== null && typeof e === "object" &&
           "responseCode" in e &&
-          Number(e.responseCode) >= 400));
+          Number(e.responseCode) >= 400 && Number(e.responseCode) < 600));
     const error = rejected
       ? "Échec SMTP avant acceptation. Vérifiez la configuration ou le destinataire."
       : accepted

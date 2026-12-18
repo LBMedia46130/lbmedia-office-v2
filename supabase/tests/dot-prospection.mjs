@@ -1,4 +1,5 @@
 import {confirmation,journal} from "./audit-mail-fixture.mjs";
+import { dotMatrix } from "./dot-mail-matrix.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -312,7 +313,8 @@ test(
         })
       : new (require(process.env.DOT_PGLITE).PGlite)();
     t.after(() => (native ? db.end() : db.close()));
-    const query = async (sql, p = []) => (await db.query(sql, p)).rows;
+    const hooks = {};
+    const query = async (sql, p = []) => (await (hooks.client??hooks.first??db).query(sql, p)).rows;
     const exec = (sql) => (native ? db.query(sql) : db.exec(sql));
     if (native) {
       assert.ok(process.env.DOT_TEST_PASSWORD);
@@ -428,6 +430,7 @@ test(
           "select dot_prospection_write($1,$2,$3,$4)::text rev",
           [p.p_id, p.p_revision, p.p_action, JSON.stringify(p.p_data)],
         );
+        if (p.p_action==="accepted") {hooks.accepted=p;hooks.stamp=row.rev}
         return { data: row.rev };
       } catch (e) {
         if (!["blocked", "stale", "pending"].includes(e.message)) throw e;
@@ -491,6 +494,11 @@ test(
               if (fail === "verify") throw Error();
             },
             sendMail: async (m) => {
+              if(hooks.active){
+                hooks.calls++;
+                await hooks.enter?.();
+                return {accepted:[m.to],rejected:[],messageId:"simulation-"+hooks.calls};
+              }
               if(m.to==="contact@lbmedia.fr"){
                 tests.push(m);
                 if(testFault==="timeout")throw Error("timeout");
@@ -554,6 +562,13 @@ test(
       400,
     );
     const send = { confirmedRecipientEmail: w[1].recipient };
+    const second = native ? await db.connect() : null;
+    hooks.first = native ? await db.connect() : null;
+    try {
+      await dotMatrix(t,{assert,query,run,ops,work:w[1],hooks,second});
+    } finally {
+      second?.release();hooks.first?.release();hooks.first=null;
+    }
     const changed = await run(1, "send", {
       ...send,
       addresses: ["changed@example.invalid"],
@@ -687,6 +702,11 @@ test(
     assert.deepEqual(await loadData(id,ops[2]),prior);
     testFault="";
 
+    // Une incertitude sur le test empêche maintenant aussi l'envoi commercial.
+    assert.equal((await run(2,"send",glacier)).code,409);
+    assert.equal(mailCalls,2);
+    ops[2]=(await query("insert into opportunities(company_id,title,dot_key) values ($1,'Dot','key-uncertain') returning id",[id]))[0].id;
+    assert.equal((await run(2,"save",{work:w[2]})).code,200);
     fail = "uncertain";
     assert.equal((await run(2, "send", glacier)).code, 502);
     assert.equal((await run(2, "send", glacier)).code, 409);

@@ -91,7 +91,7 @@ begin
          (case p_data->>'kind' when 'audit' then 'initial' when 'resend' then 'resend' when 'audit_follow' then 'follow_up' end)
       or p_data->>'recipient' is distinct from p_data->'auditContext'->>'recipient'
       or public.audit_mail_ready(r,p_data->'auditContext') is not true then return false; end if;
-  elsif p_data->>'kind' not in ('dot','dot_follow') then return false;
+  elsif current_setting('transaction_isolation')<>'read committed' or p_data->>'kind' not in ('dot','dot_follow') then return false;
   end if;
   insert into public.commercial_email_tests(id,prospection_id,company_id,company_name,test_type,test_recipient,
     commercial_recipient,subject,text_content,html_content,attachments,fingerprint,status,created_by,audit_context,audit_revision)
@@ -205,4 +205,92 @@ begin
 end $$;
 revoke all on function public.audit_mail_action(uuid,text,timestamptz,jsonb,uuid) from public,anon,authenticated;
 grant execute on function public.audit_mail_action(uuid,text,timestamptz,jsonb,uuid) to service_role;
+
+-- Dot : même signature et mêmes droits que dans la migration 11B.
+create or replace function public.dot_prospection_write(p_id uuid,p_revision timestamptz,p_action text,p_data jsonb)
+returns timestamptz language plpgsql security invoker set search_path = '' as $$
+declare
+  c uuid;
+  r public.audit_prospections%rowtype;
+  pending jsonb;
+  stamp timestamptz := clock_timestamp();
+  address text;
+  seq int;
+  initial boolean;
+  receipt text;
+  finalized timestamptz;
+begin
+  select company_id into strict c from public.opportunities where id=p_id and dot_key is not null;
+  perform 1 from public.companies where id=c for update;
+  select * into r from public.audit_prospections where dot_opportunity_id=p_id for update;
+  -- Une réponse RPC perdue peut être redemandée sans réinsérer de message.
+  if p_action in ('accepted','failed','uncertain') and r.id is not null then
+    receipt := encode(sha256(convert_to(jsonb_build_array(p_id,extract(epoch from p_revision),p_action,p_data)::text,'UTF8')),'hex');
+    select (a->>'at')::timestamptz into finalized from jsonb_array_elements(r.dot_attempts) a
+      where a->>'receipt'=receipt limit 1;
+    if found then return finalized; end if;
+  end if;
+  if r.updated_at is distinct from p_revision or (r.id is null and p_action <> 'save') then
+    raise exception 'stale';
+  end if;
+  pending := r.dot_pending;
+  if p_action in ('accepted','failed','uncertain') then
+    if pending is null or (pending->>'token') is distinct from (p_data->>'token') then raise exception 'stale'; end if;
+    initial := pending->>'kind'='initial';
+    if p_action='accepted' then
+      insert into public.audit_prospection_messages(audit_prospection_id,message_type,sequence_number,
+        recipient_email,subject,email_content,html_content,smtp_message_id,sent_at)
+      values(r.id,pending->>'kind',(pending->>'sequence')::int,r.recipient_email,
+        pending->>'subject',pending->>'body',pending->>'html',p_data->>'messageId',stamp);
+      update public.audit_prospections set
+        sent_at=coalesce(sent_at,stamp),status=case when initial then 'sent' else 'follow_up' end,
+        sent_subject=coalesce(sent_subject,pending->>'subject'),
+        sent_email_content=coalesce(sent_email_content,pending->>'body'),
+        sent_html_content=coalesce(sent_html_content,pending->>'html'),
+        smtp_message_id=coalesce(smtp_message_id,p_data->>'messageId'),
+        follow_up_at=case when initial then null else ((stamp at time zone 'Europe/Paris')+interval '7 days') at time zone 'Europe/Paris' end
+      where id=r.id;
+    end if;
+    update public.audit_prospections set updated_at=stamp,
+      dot_pending=case when p_action='uncertain' then pending end,
+      dot_attempts=coalesce(dot_attempts,'[]')||jsonb_build_array(
+        (pending-'token'-'html'-'original')||jsonb_build_object('receipt',receipt,'result',p_action,'at',stamp,'error',p_data->>'error'))
+      where id=r.id;
+    return stamp;
+  end if;
+  if pending is not null then raise exception 'pending'; end if;
+  if p_action='save' then
+    if r.id is not null and (r.status<>'draft' or r.sent_at is not null) then raise exception 'stale'; end if;
+    insert into public.audit_prospections(company_id,dot_opportunity_id,recipient_email,subject,email_content,sales_angle,dot_work,updated_at)
+      values(c,p_id,nullif(p_data->>'recipient',''),p_data->>'subject',p_data->>'body',
+        'Dot · '||(p_data->>'orientation'),p_data,stamp)
+      on conflict (dot_opportunity_id) do update set recipient_email=excluded.recipient_email,
+        subject=excluded.subject,email_content=excluded.email_content,sales_angle=excluded.sales_angle,
+        dot_work=excluded.dot_work,updated_at=stamp;
+  elsif p_action='track' and r.sent_at is not null and p_data->>'status' in ('follow_up','replied','stopped') then
+    update public.audit_prospections set status=p_data->>'status',
+      replied_at=case when p_data->>'status'='replied' then stamp end,
+      follow_up_at=case when p_data->>'status'='follow_up' then coalesce((p_data->>'followUpAt')::timestamptz,stamp+interval '7 days') end,
+      updated_at=stamp where id=r.id;
+  elsif p_action='claim' then
+    -- Même ligne verrouillée que reserve_commercial_test, puis instantané frais.
+    if current_setting('transaction_isolation')<>'read committed' or exists(
+      select from public.commercial_email_tests where prospection_id=r.id and status in ('pending','uncertain')
+    ) then raise exception 'pending'; end if;
+    address := lower(btrim(r.recipient_email));
+    if address is null or address='' or address is distinct from lower(p_data->>'recipient')
+      or not public.prospection_allowed(r.id,address)
+      then raise exception 'blocked'; end if;
+    initial := p_data->>'kind'='initial';
+    select count(*)+1 into seq from public.audit_prospection_messages where audit_prospection_id=r.id and message_type=p_data->>'kind';
+    if (initial and (r.status<>'draft' or r.sent_at is not null or seq<>1
+        or r.subject is distinct from (p_data->>'subject') or r.email_content is distinct from (p_data->>'original')))
+      or (not initial and (r.status<>'follow_up' or r.sent_at is null or r.replied_at is not null
+        or r.follow_up_at is null or r.follow_up_at>stamp))
+      or seq is distinct from (p_data->>'sequence')::int then raise exception 'stale'; end if;
+    update public.audit_prospections set dot_pending=p_data||jsonb_build_object('started',stamp),updated_at=stamp where id=r.id;
+  else raise exception 'invalid'; end if;
+  return stamp;
+end
+$$;
 commit;
