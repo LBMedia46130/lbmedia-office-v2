@@ -1,5 +1,6 @@
 import { linkedInMode, editLinkedIn } from "@/lib/linkedin-workflow";
 import { linkedInMessage } from "@/lib/linkedin-contract";
+import { googleBusinessLocked } from "@/lib/google-business-post";
 import { NextResponse } from "next/server";
 
 import {
@@ -11,6 +12,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 
 type UpdatePublicationWithBrief = UpdatePublicationInput & {
   brief?: string | null;
+  google_updated_at?: string | null;
   linkedin_revision?: number;
   prepare_facebook_publish?: boolean;
 };
@@ -122,6 +124,12 @@ export async function PATCH(
       (body.link_url !== undefined && body.link_url !== currentPublication.link_url) ||
       /https?:\/\/|www\./i.test([body.content, body.hashtags].join(" ")))) {
     return NextResponse.json({ success: false, message: "Conserve le lien de la relance dans le champ dédié et le texte sans URL." }, { status: 409 });
+  }
+
+  if (currentPublication.channel === "google_business" && (googleBusinessLocked(currentPublication.google_business_delivery) ||
+      body.google_updated_at !== currentPublication.updated_at ||
+      currentPublication.status === "scheduled" || currentPublication.status === "published" || body.status === "published" || body.status === "scheduled")) {
+    return NextResponse.json({ success: false, message: "Utilise les actions de diffusion Google Business pour cette déclinaison." }, { status: 409 });
   }
 
   const preparingFacebook = currentPublication.channel === "facebook" && body.prepare_facebook_publish === true;
@@ -389,7 +397,7 @@ export async function PATCH(
     .from("publications")
     .update(updateData)
     .eq("id", id);
-  if (preparingFacebook) {
+  if (preparingFacebook || currentPublication.channel === "google_business") {
     update = update.eq("status", currentPublication.status);
     update = currentPublication.updated_at
       ? update.eq("updated_at", currentPublication.updated_at)
@@ -415,6 +423,7 @@ export async function PATCH(
   }
 
   if (!data) {
+    if (currentPublication.channel === "google_business") return NextResponse.json({ success: false, message: "Publication modifiée. Recharge l’éditeur." }, { status: 409 });
     if (preparingFacebook) return preparationConflict();
     return NextResponse.json(
       {

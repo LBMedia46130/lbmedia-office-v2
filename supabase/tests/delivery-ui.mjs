@@ -23,6 +23,8 @@ const rows = [
   ["facebook", "published", "Exemple publié"],
   ["brevo", "scheduled", "Newsletter fictive"],
   ["website", "scheduled", "Article fictif"],
+  ["google_business", "scheduled", "Google à confirmer"],
+  ["google_business", "scheduled", "Google confirmé"],
 ].map(([channel, status, title], i) => ({
   id: "00000000-0000-4000-8000-00000000000" + i,
   title,
@@ -38,6 +40,7 @@ const rows = [
   created_at: date,
   link_url: null,
   image_url: null,
+  google_business_delivery: i === 7 ? { phase: "scheduled", requestedAt: date } : null,
   brevo_send_approved_at: null,
 }));
 const writes = [];
@@ -174,6 +177,8 @@ try {
     [3, /Publiée/],
     [4, /Bloquée.*Brevo/s],
     [5, /Bloquée.*WordPress/s],
+    [6, /Bloquée.*Confirme la programmation/s],
+    [7, /Planifiée/],
   ]) {
     const row = page.locator("a").filter({ hasText: rows[i].title }).first();
     assert.match(await row.innerText(), expected);
@@ -227,6 +232,18 @@ try {
   console.log(
     "Tableau de bord, actualité WordPress et déclinaison Facebook OK",
   );
+  await page.goto(base + "/publications/" + rows[6].id);
+  await page.getByText("Échéance Office à confirmer chez Google").waitFor();
+  const input = page.locator('input[type="datetime-local"]');
+  const expected = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short" }).format(new Date(date)).replace(" ", "T");
+  assert.equal(await input.inputValue(), expected);
+  await page.getByRole("button", { name: "Confirmer la programmation sur Google" }).click(); // dialogue refusé par Playwright
+  await page.goto(base + "/publications/" + rows[7].id);
+  await page.getByText("Programmé sur Google", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Modifier la programmation" }).waitFor();
+  await page.getByRole("button", { name: "Annuler la programmation" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Publier maintenant" }).count(), 0);
+  console.log("Google : ancienne date à confirmer, état programmé, modification et annulation disponibles");
   assert.deepEqual(errors, []);
   assert.deepEqual(writes, []);
   console.log(

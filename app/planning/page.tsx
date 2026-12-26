@@ -24,6 +24,7 @@ type PlanningPublication = {
   status: PublicationStatus;
   scheduled_at: string | null;
   published_at: string | null;
+  google_business_delivery: import("@/lib/google-business-post").GoogleBusinessDelivery | null;
   brevo_send_approved_at: string | null;
   news:
     | {
@@ -256,6 +257,7 @@ export default async function PlanningPage() {
         status,
         scheduled_at,
         published_at,
+        google_business_delivery,
         brevo_send_approved_at,
         news (
           title

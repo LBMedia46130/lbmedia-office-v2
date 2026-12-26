@@ -9,6 +9,7 @@ import type {
 } from "@/lib/news";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { getWordPressArticleLink } from "@/lib/wordpress-article-link";
+import { googleBusinessLocked } from "@/lib/google-business-post";
 
 type RouteContext = {
   params: Promise<{
@@ -234,14 +235,13 @@ APPEL À L'ACTION
 
 Le champ call_to_action doit contenir uniquement l'un des libellés suivants :
 - "En savoir plus" si un lien pertinent existe déjà dans les données fournies ;
-- "Nous contacter" si le sujet appelle naturellement une prise de contact ;
 - null si aucun appel à l'action n'est réellement utile.
 
 N'invente jamais d'URL.
 
 Retourne :
 - content : UNE publication Google Business directement publiable ;
-- call_to_action : "En savoir plus", "Nous contacter" ou null.
+- call_to_action : "En savoir plus" ou null.
 `,
 
   linkedin: `
@@ -576,6 +576,9 @@ export async function POST(
 
   const channel =
     publication.channel as PublicationChannel;
+  if (channel === "google_business" && (publication.status === "published" || googleBusinessLocked(publication.google_business_delivery))) {
+    return Response.json({ success: false, message: "La diffusion Google Business verrouille cette déclinaison." }, { status: 409 });
+  }
 
   const newsRelation = Array.isArray(
     publication.news
@@ -636,7 +639,7 @@ export async function POST(
     );
   }
 
-  const socialArticle = !isStandalone && (channel === "facebook" || channel === "linkedin");
+  const socialArticle = !isStandalone && ["facebook", "linkedin", "google_business"].includes(channel);
   const options = socialArticle && request.body ? await request.json().catch(() => null) : null;
   const fetchArticleLink = socialArticle && (options?.articleLink === "article" ||
     (!options?.articleLink && !getText(publication.link_url) && !publication.content?.trim()));
@@ -922,10 +925,7 @@ N'utilise aucun bloc Markdown.
     if (
       channel === "google_business"
     ) {
-      updateData.call_to_action =
-        getText(
-          generated.call_to_action
-        );
+      updateData.call_to_action = hasSocialLink ? "En savoir plus" : null;
     }
 
     if (channel === "linkedin") {

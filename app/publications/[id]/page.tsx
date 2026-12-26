@@ -100,14 +100,14 @@ export default async function PublicationPage({
   // chacun conservant son propre statut et ses actions.
   let linkedPublications: Pick<
     Publication,
-    "id" | "channel" | "status" | "brevo_send_approved_at"
+    "id" | "channel" | "status" | "brevo_send_approved_at" | "google_business_delivery"
   >[] = [];
 
   if (publication.group_id) {
     const { data: linkedData, error: linkedError } =
       await supabaseAdmin
         .from("publications")
-        .select("id, channel, status, brevo_send_approved_at")
+        .select("id, channel, status, google_business_delivery, brevo_send_approved_at")
         .eq("group_id", publication.group_id)
         .is("news_id", null);
 
@@ -119,7 +119,7 @@ export default async function PublicationPage({
 
     linkedPublications = (linkedData ?? []) as Pick<
       Publication,
-      "id" | "channel" | "status" | "brevo_send_approved_at"
+      "id" | "channel" | "status" | "brevo_send_approved_at" | "google_business_delivery"
     >[];
   }
 

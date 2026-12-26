@@ -1346,6 +1346,8 @@ export async function POST(
     let linkedPublicationsUpdated = 0;
 
     if (publication.news_id) {
+      // Ne pas modifier le contenu déjà réservé ou diffusé sur Google.
+      const editableGoogle = "channel.neq.google_business,and(status.in.(draft,ready),or(google_business_delivery.is.null,google_business_delivery->>phase.eq.cancelled))";
       const {
         data: linkedPublications,
         error: linkedUpdateError,
@@ -1367,6 +1369,7 @@ export async function POST(
         )
         .neq("channel", "facebook")
         .neq("channel", "linkedin")
+        .or(editableGoogle)
         .select("id");
 
       if (linkedUpdateError) {
@@ -1413,7 +1416,8 @@ export async function POST(
         .eq(
           "channel",
           "google_business"
-        );
+        )
+        .or(editableGoogle);
 
       if (
         googleBusinessCtaError

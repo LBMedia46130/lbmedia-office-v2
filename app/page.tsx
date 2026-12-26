@@ -25,6 +25,7 @@ type DashboardPublication = {
   status: PublicationStatus;
   scheduled_at: string | null;
   published_at: string | null;
+  google_business_delivery: import("@/lib/google-business-post").GoogleBusinessDelivery | null;
   brevo_send_approved_at: string | null;
   news:
     | {
@@ -140,6 +141,9 @@ function isDue(value: string | null) {
   }
   return new Date(value).getTime() <= Date.now();
 }
+function isUpcoming(value: string | null) {
+  return !!value && new Date(value).getTime() >= Date.now();
+}
 export default async function HomePage() {
   const [
     newsResult,
@@ -164,6 +168,7 @@ export default async function HomePage() {
         status,
         scheduled_at,
         published_at,
+        google_business_delivery,
         brevo_send_approved_at,
         news (
           title
@@ -279,12 +284,7 @@ export default async function HomePage() {
           publication.status ===
             "scheduled" &&
           !scheduledBlock(publication, locks) &&
-          Boolean(
-            publication.scheduled_at
-          ) &&
-          new Date(
-            publication.scheduled_at as string
-          ).getTime() >= Date.now()
+          isUpcoming(publication.scheduled_at)
       )
       .sort((a, b) =>
         (

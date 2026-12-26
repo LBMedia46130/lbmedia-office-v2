@@ -4,6 +4,8 @@ import DeliveryWarning from "@/components/news/DeliveryWarning";
 import LinkedInFollowUps from "@/components/news/LinkedInFollowUps";
 import { parisInput, parisInstant } from "@/lib/linkedin-paris";
 import LinkedInHistoryPanel from "@/components/news/LinkedInHistoryPanel";
+import GoogleBusinessPanel from "@/components/news/GoogleBusinessPanel";
+import { googleBusinessLocked } from "@/lib/google-business-post";
 import type { LinkedInHistory } from "@/lib/linkedin-contract";
 
 
@@ -256,10 +258,7 @@ export default function PublicationEditor({
     setIsPublishingFacebook,
   ] = useState(false);
 
-  const [
-    isPublishingGoogleBusiness,
-    setIsPublishingGoogleBusiness,
-  ] = useState(false);
+  const [googlePublication, setGooglePublication] = useState(publication);
 
   const [
     isPublishingLinkedIn,
@@ -295,7 +294,8 @@ export default function PublicationEditor({
   channel === "facebook" ||
   channel === "google_business";
   const [visualInstructions, setVisualInstructions] = useState("");
-  const isArticleSocial = Boolean(publication.news_id) && (channel === "facebook" || channel === "linkedin");
+  const isGoogleBusiness = channel === "google_business";
+  const isArticleSocial = Boolean(publication.news_id) && ["facebook", "linkedin", "google_business"].includes(channel);
   const [articleLinkMode, setArticleLinkMode] = useState<"keep" | "article" | "none">(
     publication.link_url || publication.content?.trim() ? "keep" : "article",
   );
@@ -313,6 +313,7 @@ export default function PublicationEditor({
   ) {
     return {
       ...(channel === "linkedin" && linkedInHistory?.mode === "transactional" ? { linkedin_revision: revision } : {}),
+      ...(channel === "google_business" ? { google_updated_at: googlePublication.updated_at } : {}),
       title,
       brief,
       content,
@@ -1299,113 +1300,6 @@ export default function PublicationEditor({
     }
   }
 
-  async function publishGoogleBusiness() {
-    if (channel !== "google_business") {
-      return;
-    }
-
-    if (
-      status !== "ready" &&
-      status !== "scheduled"
-    ) {
-      setMessage(null);
-      setError(
-        "Valide d’abord la publication Google Business."
-      );
-
-      return;
-    }
-
-    if (!content.trim()) {
-      setMessage(null);
-      setError(
-        "Le contenu Google Business est vide."
-      );
-
-      return;
-    }
-
-    const confirmed =
-      window.confirm(
-        "Publier maintenant ce contenu sur la fiche Google Business Profile LBMedia ? Cette action le rendra visible publiquement."
-      );
-
-    if (!confirmed) {
-      return;
-    }
-
-    setIsPublishingGoogleBusiness(
-      true
-    );
-
-    setMessage(null);
-    setError(null);
-
-    try {
-      await updatePublication(
-        status,
-        scheduledAt
-      );
-
-      const response =
-        await fetch(
-          `/api/publications/${publication.id}/publish-google-business`,
-          {
-            method: "POST",
-          }
-        );
-
-      const result =
-        await response.json();
-
-      if (
-        !response.ok ||
-        !result.success
-      ) {
-        if (
-          result.sent ===
-          true
-        ) {
-          throw new Error(
-            result.message ??
-              "La publication a été envoyée à Google, mais Office n’a pas pu enregistrer son statut. Ne republie pas le contenu."
-          );
-        }
-
-        throw new Error(
-          result.message ??
-            "Impossible de publier sur Google Business Profile."
-        );
-      }
-
-      if (
-        result.publication
-      ) {
-        syncFields(
-          result.publication
-        );
-      }
-
-      setScheduledAt("");
-
-      setMessage(
-        result.message ??
-          "Publication Google Business effectuée."
-      );
-    } catch (
-      googleBusinessError
-    ) {
-      setError(
-        googleBusinessError instanceof Error
-          ? googleBusinessError.message
-          : "Une erreur est survenue."
-      );
-    } finally {
-      setIsPublishingGoogleBusiness(
-        false
-      );
-    }
-  }
 
   async function publishFacebook() {
     if (publishLock.current) return;
@@ -1488,6 +1382,7 @@ export default function PublicationEditor({
     lastSynced.current = updatedPublication;
     if (persisted) onPublicationSaved?.(updatedPublication);
     setConfirmedSchedule(updatedPublication.scheduled_at);
+    if (updatedPublication.channel === "google_business") setGooglePublication(updatedPublication);
     setRevision(updatedPublication.linkedin_revision);
     setHistoryRefresh(n => n + 1);
     setBrief(updatedPublication.brief ?? "");
@@ -1578,7 +1473,7 @@ export default function PublicationEditor({
     );
   }
 
-  const reason = scheduledBlock({ channel, status, brevo_send_approved_at: brevoSendApprovedAt }, locks);
+  const reason = isGoogleBusiness ? null : scheduledBlock({ channel, status, brevo_send_approved_at: brevoSendApprovedAt }, locks);
   const linkedInBlocked = channel === "linkedin" && (!linkedInHistory || linkedInHistory.blocked || linkedInHistory.mode === "paused" ||
     (linkedInHistory.mode === "transactional" && linkedInHistory.revision !== revision));
   const isBusy =
@@ -1591,16 +1486,14 @@ export default function PublicationEditor({
     isCreatingBrevoDraft ||
     isApprovingBrevoSend ||
     isPublishingFacebook ||
-    isPublishingGoogleBusiness ||
     isPublishingLinkedIn ||
     isMarkingPublished || linkedInBlocked;
 
   const displayedSchedule = publication.source_publication_id ? confirmedSchedule ?? scheduledAt : scheduledAt;
-  const canEdit =
-    status !== "published" && !linkedInBlocked;
-
+  const googleLocked = isGoogleBusiness && (googleBusinessLocked(googlePublication.google_business_delivery) || status === "scheduled");
+  const canEdit = status !== "published" && !linkedInBlocked && !googleLocked;
   const canPlan =
-    (status === "ready" || (Boolean(publication.source_publication_id) && status === "scheduled")) && !linkedInBlocked;
+    (status === "ready" || (Boolean(publication.source_publication_id) && status === "scheduled")) && !linkedInBlocked && !isGoogleBusiness;
 
   const theme =
     getChannelTheme(
@@ -1658,10 +1551,13 @@ export default function PublicationEditor({
           refreshKey={historyRefresh} onHistory={setLinkedInHistory} onPublication={syncFields}
           onReload={() => { if (window.confirm("Recharger les données serveur ? Les modifications non enregistrées de cet éditeur seront remplacées.")) router.refresh(); }}
           disabled={isSaving || isPublishingLinkedIn || isChangingStatus || isGeneratingFollowUp} />}
+        {isGoogleBusiness && <GoogleBusinessPanel publication={googlePublication} content={content} link={linkUrl}
+          image={imageUrl || null} wantsLink={callToAction === "En savoir plus" || !!linkUrl} busy={isBusy} onPublication={syncFields}
+          saveEditorial={() => updatePublication("ready", null)} />}
         <DeliveryWarning reason={reason} />
         {status === "ready" && channel === "facebook" && facebookManualBlock ? (
           <StatusPanel tone="amber" title="Facebook · publication indisponible" description={facebookManualBlock} />
-        ) : status === "ready" ? (
+        ) : status === "ready" && !isGoogleBusiness ? (
           <StatusPanel
             tone="emerald"
             title="Contenu validé"
@@ -1670,7 +1566,7 @@ export default function PublicationEditor({
         ) : null}
 
         {reason && scheduledAt && <p className="mb-4 text-sm text-slate-700">Date conservée · {formatDateTime(displayedSchedule)}</p>}
-        {status === "scheduled" && !reason ? (
+        {status === "scheduled" && !reason && !isGoogleBusiness ? (
           <StatusPanel
             tone="cyan"
             title="Publication planifiée"
@@ -1699,7 +1595,7 @@ export default function PublicationEditor({
           )
         ) : null}
 
-        {status === "published" ? (
+        {status === "published" && !isGoogleBusiness ? (
           <StatusPanel
             tone="slate"
             title="Publication effectuée"
@@ -1707,7 +1603,7 @@ export default function PublicationEditor({
           />
         ) : null}
 
-        {status === "failed" && (channel !== "linkedin" || linkedInHistory?.mode === "legacy") ? (
+        {status === "failed" && !isGoogleBusiness && (channel !== "linkedin" || linkedInHistory?.mode === "legacy") ? (
           <div className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-5">
             <p className="text-sm font-bold text-red-900">
               Publication en échec
@@ -1800,10 +1696,7 @@ export default function PublicationEditor({
             </div>
 
             <div className="flex flex-wrap justify-end gap-3">
-              {((channel === "linkedin" && linkedInHistory?.mode === "legacy") ||
-                channel === "facebook" ||
-                channel ===
-                  "google_business") &&
+              {((channel === "linkedin" && linkedInHistory?.mode === "legacy") || channel === "facebook") &&
               (status === "ready" ||
                 status ===
                   "scheduled") ? (
@@ -1877,24 +1770,6 @@ export default function PublicationEditor({
                 </button>
               ) : null}
 
-              {channel ===
-                "google_business" &&
-              (status === "ready" ||
-                status ===
-                  "scheduled") ? (
-                <button
-                  type="button"
-                  onClick={
-                    publishGoogleBusiness
-                  }
-                  disabled={isBusy}
-                  className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {isPublishingGoogleBusiness
-                    ? "Publication Google..."
-                    : "Publier maintenant"}
-                </button>
-              ) : null}
 
               {channel === "facebook" &&
               (status === "ready" ||
@@ -1947,7 +1822,7 @@ export default function PublicationEditor({
                 </button>
               ) : null}
 
-              {status === "ready" ? (
+              {status === "ready" && canEdit ? (
                 <button
                   type="button"
                   onClick={
@@ -1960,8 +1835,7 @@ export default function PublicationEditor({
                 </button>
               ) : null}
 
-              {status ===
-              "scheduled" ? (
+              {!isGoogleBusiness && status === "scheduled" ? (
                 <button
                   type="button"
                   onClick={
@@ -1974,7 +1848,7 @@ export default function PublicationEditor({
                 </button>
               ) : null}
 
-              {status === "failed" && channel !== "linkedin" ? (
+              {status === "failed" && channel !== "linkedin" && !isGoogleBusiness ? (
                 <button
                   type="button"
                   onClick={
@@ -2130,23 +2004,22 @@ export default function PublicationEditor({
                 />
 
                 <div className="grid gap-5 md:grid-cols-2">
-                  <Field
-                    label="Appel à l’action"
-                    value={
-                      callToAction
-                    }
-                    onChange={
-                      setCallToAction
-                    }
-                    placeholder="En savoir plus"
-                    disabled={
-                      !canEdit ||
-                      isBusy
-                    }
-                    tone={
-                      theme.fieldTone
-                    }
-                  />
+<label className="grid gap-1 text-sm font-semibold text-slate-800">
+                    Bouton Google Business
+                    <select className="rounded-xl border border-emerald-200 bg-white px-3 py-2"
+                      disabled={!canEdit || isBusy}
+                      value={linkUrl || callToAction === "En savoir plus" ? "link" : "none"}
+                      onChange={event => {
+                        setCallToAction(event.target.value === "link" ? "En savoir plus" : "");
+                        if (event.target.value === "none") {
+                          setLinkUrl("");
+                          setArticleLinkMode("none");
+                        }
+                      }}>
+                      <option value="none">Sans bouton</option>
+                      <option value="link">En savoir plus</option>
+                    </select>
+                  </label>
 
                   <Field
                     label="Lien"

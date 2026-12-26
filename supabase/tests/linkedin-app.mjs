@@ -73,11 +73,11 @@ await check('unauthorized reset and resolve fail without database access',async(
 });
 await check('PATCH retains existing behavior for every other channel, even while LinkedIn is paused',async()=>{
   for(const channel of ['facebook','google_business','brevo','website']){
-    let updated=null;const row={id:randomUUID(),channel,status:'draft',group_id:null,scheduled_at:null,published_at:null};
+    let updated=null;const row={id:randomUUID(),channel,updated_at:new Date().toISOString(),status:'draft',group_id:null,scheduled_at:null,published_at:null};
     const builder={select(){return this},eq(){return this},update(data){updated=data;return this},maybeSingle:async()=>({data:updated?{...row,...updated}:row,error:null})};
     const route=testLoader({'@/lib/supabase-admin':{supabaseAdmin:{from:()=>builder}},
       '@/lib/linkedin-workflow':{linkedInMode:()=> 'paused',editLinkedIn(){throw Error('Other channel must not use LinkedIn RPC')}}})('app/api/publications/[id]/route.ts');
-    const r=await route.PATCH(new Request('https://office.invalid',{method:'PATCH',body:JSON.stringify({content:'Fictional updated text',status:'ready'})}),{params:Promise.resolve({id:row.id})});
+    const r=await route.PATCH(new Request('https://office.invalid',{method:'PATCH',body:JSON.stringify({content:'Fictional updated text',status:'ready',...(channel==='google_business'?{google_updated_at:row.updated_at}:{})})}),{params:Promise.resolve({id:row.id})});
     assert.equal(r.status,200);assert.equal(updated.content,'Fictional updated text');assert.equal(updated.status,'ready');
   }
 });

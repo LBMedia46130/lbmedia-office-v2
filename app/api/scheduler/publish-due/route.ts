@@ -6,6 +6,7 @@ import { POST as publishLinkedInPost } from "@/app/api/publications/[id]/publish
 import { createHash } from "node:crypto";
 import { linkedInMode } from "@/lib/linkedin-workflow";
 import { linkedInMessage } from "@/lib/linkedin-contract";
+import { syncGoogleBusinessPublications } from "@/lib/google-business-publishing";
 type ScheduledPublication = {
   id: string;
   linkedin_revision?: number;
@@ -26,6 +27,7 @@ type PublicationResult = {
   id: string;
   channel: string;
   success: boolean;
+  pending?: boolean;
   blocked?: boolean;
   message: string;
 };
@@ -621,6 +623,7 @@ async function handleScheduler(
       });
     }
   }
+  if (process.env.GOOGLE_BUSINESS_LOCATION) results.push(...await syncGoogleBusinessPublications());
   const published =
     results.filter(
       (result) =>
@@ -635,14 +638,15 @@ async function handleScheduler(
     results.filter(
       (result) =>
         !result.success &&
-        !result.blocked
+        !result.pending && !result.blocked
     ).length;
   return NextResponse.json({
     success: true,
     checked_at: now,
     processed:
-      publications.length,
+      results.length,
     published,
+    pending: results.filter(result => result.pending).length,
     blocked,
     failed,
     results,

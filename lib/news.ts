@@ -1,3 +1,5 @@
+import type { GoogleBusinessDelivery } from "@/lib/google-business-post";
+
 export const newsStatuses = [
   "draft",
   "ready",
@@ -81,6 +83,7 @@ export type PublicationStatus =
 export type Publication = {
   source_publication_id?: string | null;
   id: string;
+  google_business_delivery?: GoogleBusinessDelivery | null;
   linkedin_revision?: number;
   news_id: string | null;
   // Identifiant commun aux déclinaisons d’une publication ponctuelle.

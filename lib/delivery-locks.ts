@@ -27,7 +27,7 @@ export function deliveryLocks(): DeliveryLocks {
       linkedInMode() === "paused"
         ? "La diffusion LinkedIn est suspendue par sécurité."
         : null,
-    google_business:
-      "Le planificateur Office ne prend pas en charge la diffusion automatique Google Business.",
+    google_business: process.env.ALLOW_GOOGLE_BUSINESS_PUBLISHING === "true" && process.env.GOOGLE_BUSINESS_LOCATION
+      ? null : "La diffusion Google Business est désactivée ou la fiche reste à configurer.",
   };
 }

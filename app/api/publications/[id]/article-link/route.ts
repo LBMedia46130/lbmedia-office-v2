@@ -6,7 +6,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   try {
     const { data, error } = await supabaseAdmin.from("publications").select("news_id,channel").eq("id", id).maybeSingle();
     if (error) throw error;
-    if (!data?.news_id || !["facebook", "linkedin"].includes(data.channel)) {
+    if (!data?.news_id || !["facebook", "linkedin", "google_business"].includes(data.channel)) {
       return Response.json({ success: false, message: "Aucun article WordPress n’est associé à ce support." }, { status: 404 });
     }
     const link = await getWordPressArticleLink(data.news_id);

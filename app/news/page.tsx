@@ -15,6 +15,7 @@ type StandalonePublication = {
   title: string | null;
   content: string;
   channel: string;
+  google_business_delivery: import("@/lib/google-business-post").GoogleBusinessDelivery | null;
   brevo_send_approved_at: string | null;
   status: string;
   created_at: string;
@@ -42,6 +43,7 @@ export default async function NewsPage() {
         title,
         content,
         channel,
+        google_business_delivery,
         brevo_send_approved_at,
         status,
         created_at,
