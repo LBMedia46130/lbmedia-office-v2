@@ -890,6 +890,9 @@ export async function POST(
       recommendation.type;
     const prompt = `
 Tu écris un premier email de prise de contact pour LBMedia.
+Écris en français courant, sans jargon ni anglicismes. Relie le constat à un effet possible sur les visiteurs, sans promesse.
+Relis chaque phrase reformulée. Vérifie les articles, les contractions, le genre et le nombre. Évite les répétitions comme « décrire dans la description ».
+Si les mentions légales sont signalées parmi les points faibles et que la confiance est un enjeu pertinent, propose simplement d’en vérifier l’accès. Ne conclus ni à une absence certaine ni à une infraction. Ne transforme jamais une limite d’exploration en argument.
 Utilise le diagnostic en interne et valorise l’activité sans raconter la recherche.
 Les informations ci-dessous proviennent d'une analyse INTERNE.
 Elles servent uniquement à t'aider à comprendre le site.

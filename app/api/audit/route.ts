@@ -1,3 +1,4 @@
+import { noticeCopy, scope } from "@/lib/audit-report-copy";
 import { NextRequest, NextResponse } from "next/server";
 import OpenAI from "openai";
 import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
@@ -75,7 +76,7 @@ type SiteSignals = {
   serviceVocabularyCount: number;
   geographicVocabularyCount: number;
 };
-type LegalContentStatus = "not_detected" | "detected_insufficient" | "detected_with_content";
+type LegalContentStatus = "unverified" | "not_detected" | "detected_insufficient" | "detected_with_content";
 type LegalCompliance = {
   legalNoticeStatus: LegalContentStatus;
   privacyPolicyStatus: LegalContentStatus;
@@ -1028,32 +1029,20 @@ function scoreCandidate(
     depth * 2;
   return score;
 }
-function discoverInternalLinks(
-  html: string,
-  baseUrl: URL
-) {
-  const urls =
-    new Set<
-      string
-    >();
-  const matches =
-    html.matchAll(
-      /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>/gi
-    );
-  for (
-    const match of
-    matches
-  ) {
-    const url =
-      cleanDiscoveredUrl(
-        match[1],
-        baseUrl
-      );
-    if (url) {
-      urls.add(
-        url
-      );
+function discoverInternalLinks(html: string, baseUrl: URL, labels: Map<string, string>) {
+  const urls = new Set<string>();
+  const source = html.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
+  for (const match of source.matchAll(/<a\b([^>]*?)\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))([^>]*)>([\s\S]*?)<\/a\s*>/gi)) {
+    const href = decodeHtmlEntities(match[2] ?? match[3] ?? match[4]);
+    const url = cleanDiscoveredUrl(href, baseUrl);
+    const attributes = [match[1], match[5], match[6]].join(" ");
+    const titles = [...attributes.matchAll(/\b(?:aria-label|title|alt)\s*=\s*["']([^"']+)["']/gi)].map(item => item[1]);
+    const label = normalizeLegal([cleanHtml(match[6]), ...titles, href.replace(/^https?:\/\/[^/]+/i, "")].join(" "));
+    if (isLegalCandidate(label)) {
+      const key = url ?? href;
+      labels.set(key, (labels.get(key) ?? "") + " " + label);
     }
+    if (url) urls.add(url);
   }
   return [
     ...urls,
@@ -1634,76 +1623,86 @@ function buildSiteSignals(
       ),
   };
 }
-function isLegalCandidate(url: string) {
-  return includesAny(url, [
-    "mentions-legales",
-    "mentions_legales",
-    "mentionslegales",
-    "legal-notice",
-    "confidentialite",
-    "politique-de-confidentialite",
-    "privacy",
-    "privacy-policy",
-    "protection-des-donnees",
-    "donnees-personnelles",
-    "cookie",
-    "cookies",
-    "cgv",
-    "conditions-generales",
-  ]);
+const notice = /\b(?:mentions?\s*(?:legales?|juridiques?|obligatoires?)|informations? (?:legales?|juridiques?)|legal(?: notice| information|s)?|infos? legales?|mentions de l editeur|impressum|editeur du site|credits du site)\b/;
+const privacy = /\b(?:confidentialite|privacy|protection des donnees|donnees personnelles|rgpd)\b/;
+const terms = /\b(?:cgv|cgu|conditions generales|terms (?:and conditions|of use))\b/;
+const cookies = /\b(?:cookies?|traceurs)\b/;
+
+function normalizeLegal(value: string) {
+  try { value = decodeURIComponent(value); } catch { /* URL partiellement encodée */ }
+  return value.toLowerCase().replace(/&e(?:acute|grave|circ);/g, "e")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 }
+
+function isLegalCandidate(label: string) {
+  return [notice, privacy, terms, cookies].some(pattern => pattern.test(label));
+}
+
+type LegalPage = { url: string; text: string; heading: string; redirected: boolean; forms: string[] };
+
+function inspectLegalPage(url: string, html: string, redirected = false): LegalPage {
+  // Les liens communs à toutes les pages ne constituent pas le contenu d’une rubrique.
+  const body = html.replace(/<(head|nav|a|button|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+  return {
+    url, redirected,
+    forms: html.match(/<form\b[^>]*>[\s\S]*?<\/form>/gi) ?? [],
+    text: normalizeLegal(cleanHtml(body)),
+    heading: normalizeLegal([extractTitle(html), ...extractHeadings(body)].join(" ")),
+  };
+}
+
 function getLegalPageStatus(
-  discoveredUrls: string[],
-  legalPages: PageData[],
-  urlTerms: string[],
-  contentTerms: string[],
-  substantiveTerms: string[]
+  pattern: RegExp, evidence: RegExp[], pages: Map<string, LegalPage>,
+  labels: Map<string, string>, partial: boolean
 ): LegalContentStatus {
-  const matchingUrls = discoveredUrls.filter((url) => includesAny(url, urlTerms));
-  const matchingPages = legalPages.filter((page) => includesAny(page.url, urlTerms) || includesAny(`${page.title ?? ""} ${page.text}`, contentTerms));
-  if (matchingUrls.length === 0 && matchingPages.length === 0) return "not_detected";
-  const hasSubstantiveContent = matchingPages.some((page) => {
-    const content = `${page.title ?? ""} ${page.text}`.toLowerCase();
-    const substantiveCount = countTerms(content, substantiveTerms);
-    return page.text.trim().length >= 250 && substantiveCount >= 2;
-  });
-  return hasSubstantiveContent ? "detected_with_content" : "detected_insufficient";
+  let incomplete = false;
+  let unavailable = false;
+  for (const [url, label] of labels) {
+    if (pattern.test(label) && !pages.has(url)) unavailable = true;
+  }
+  for (const [url, page] of pages) {
+    const linked = pattern.test(labels.get(url) ?? "");
+    const explicit = pattern.test(page.heading) || pattern.test(page.text);
+    const count = evidence.filter(item => item.test(page.text)).length;
+    const integrated = pattern === notice && /\b(?:editeur|edite par|directeur de (?:la )?publication)\b/.test(page.text) &&
+      /\b(?:hebergeur|hebergement|heberge par)\b/.test(page.text);
+    if (!linked && !explicit && !integrated) continue;
+    const blocked = /\b(?:erreur 404|page introuvable|acces refuse|access denied|just a moment|verification de securite)\b/;
+    if (linked && ((page.redirected && !explicit && !integrated && !count) ||
+      blocked.test(page.heading) || blocked.test(page.text.slice(0, 180)))) {
+      unavailable = true;
+      continue;
+    }
+    // Une politique ou des CGV peuvent citer le siège et le SIRET sans identifier une rubrique de mentions.
+    const distinct = pattern !== notice || integrated || pattern.test(page.heading) ||
+      (!privacy.test(page.heading) && !terms.test(page.heading));
+    if (distinct && count >= 2 && page.text.length >= 70) return "detected_with_content";
+    if (linked || pattern.test(page.heading) || (explicit && count > 0)) incomplete = true;
+  }
+  if (unavailable) return "unverified";
+  if (incomplete) return "detected_insufficient";
+  return partial ? "unverified" : "not_detected";
 }
+
 function buildLegalCompliance(
-  homeHtml: string,
-  discoveredUrls: string[],
-  legalPages: PageData[]
+  homeHtml: string, labels: Map<string, string>, pages: Map<string, LegalPage>, partial: boolean
 ): LegalCompliance {
-  const legalText = legalPages
-    .map((page) => `${page.url} ${page.title ?? ""} ${page.text}`)
-    .join(" ")
-    .toLowerCase();
-  const homeSource = homeHtml.toLowerCase();
-  const combinedSource = `${homeSource} ${legalText}`;
-  const legalNoticeStatus = getLegalPageStatus(
-    discoveredUrls,
-    legalPages,
-    ["mentions-legales", "mentions_legales", "mentionslegales", "legal-notice"],
-    ["mentions légales", "mentions legales"],
-    ["éditeur", "editeur", "directeur de la publication", "responsable de la publication", "hébergeur", "hebergeur", "siren", "siret", "rcs", "raison sociale", "capital social", "siège social", "siege social"]
-  );
-  const privacyPolicyStatus = getLegalPageStatus(
-    discoveredUrls,
-    legalPages,
-    ["confidentialite", "politique-de-confidentialite", "privacy", "privacy-policy", "protection-des-donnees", "donnees-personnelles"],
-    ["politique de confidentialité", "politique de confidentialite", "protection des données", "protection des donnees", "données personnelles", "donnees personnelles"],
-    ["responsable du traitement", "finalité", "finalite", "durée de conservation", "duree de conservation", "droit d'accès", "droit d’acces", "rectification", "effacement", "opposition", "cnil", "base légale", "base legale", "destinataire"]
-  );
-  const termsStatus = getLegalPageStatus(
-    discoveredUrls,
-    legalPages,
-    ["cgv", "conditions-generales", "conditions-generales-de-vente"],
-    ["conditions générales", "conditions generales", "conditions générales de vente", "conditions generales de vente"],
-    ["commande", "paiement", "prix", "responsabilité", "responsabilite", "résiliation", "resiliation", "litige", "rétractation", "retractation", "livraison", "facturation"]
-  );
-  const cookieInformationDetected =
-    discoveredUrls.some((url) => includesAny(url, ["cookie", "cookies"])) ||
-    includesAny(legalText, ["politique de cookies", "politique des cookies", "gestion des cookies", "traceurs"]);
+  const legalPages = [...pages.values()];
+  const combinedSource = homeHtml.toLowerCase().replace(/<!--[\s\S]*?-->/g, "");
+  const status = (pattern: RegExp, evidence: RegExp[]) =>
+    getLegalPageStatus(pattern, evidence, pages, labels, partial);
+  const legalNoticeStatus = status(notice, [
+    /\b(?:editeur|edite par|directeur de (?:la )?publication|responsable de (?:la )?publication)\b/,
+    /\b(?:hebergeur|heberge par|hebergement)\b/,
+    /\b(?:siren|siret|rcs|immatriculation)\b/,
+    /\b(?:raison sociale|siege social|capital social)\b/,
+  ]);
+  const privacyPolicyStatus = status(privacy, [
+    /responsable du traitement/, /finalite|base legale/, /conservation/, /rectification|effacement|droit d acces|opposition/, /cnil/
+  ]);
+  const termsStatus = status(terms, [/commande/, /paiement|prix/, /responsabilite|litige/, /resiliation|retractation/, /livraison|facturation/]);
+  const cookieInformationDetected = [...labels.values()].some(label => cookies.test(label)) || legalPages.some(page =>
+    /(?:politique|gestion) (?:de |des )?cookies|traceurs/.test(page.text));
   const cookieConsentSignalDetected = includesAny(combinedSource, [
     "tarteaucitron",
     "cookieyes",
@@ -1714,7 +1713,7 @@ function buildLegalCompliance(
     "onetrust",
     "consentmanager",
     "cookie consent",
-    "gestion des cookies",
+    "gérer les cookies",
     "gérer mes cookies",
     "gerer mes cookies",
   ]);
@@ -1726,20 +1725,13 @@ function buildLegalCompliance(
     "deny all",
     "refuse all",
   ]);
-  const contactFormDetected = /<form\b/i.test(homeHtml) || legalPages.some((page) => includesAny(page.text, ["formulaire de contact", "formulaire"]));
-  const formPrivacySignalDetected = contactFormDetected && includesAny(combinedSource, [
-    "données personnelles",
-    "donnees personnelles",
-    "politique de confidentialité",
-    "politique de confidentialite",
-    "rgpd",
-    "responsable du traitement",
-    "finalité du traitement",
-    "finalite du traitement",
-  ]);
+  const forms = legalPages.flatMap(page => page.forms);
+  const contactForms = forms.filter(form => /email|courriel|message|telephone|type=["']tel/i.test(form));
+  const contactFormDetected = contactForms.length > 0;
+  const formPrivacySignalDetected = contactFormDetected && contactForms.every(form => privacy.test(normalizeLegal(form)));
   const findings: string[] = [];
-  if (legalNoticeStatus === "not_detected") findings.push("Aucune page de mentions légales n’a été identifiée parmi les liens et pages juridiques détectés.");
-  if (legalNoticeStatus === "detected_insufficient") findings.push("Une page ou un lien « Mentions légales » a été identifié, mais le contenu récupéré apparaît vide ou manifestement insuffisant pour constituer des mentions légales substantielles. Sa présence ne doit pas être considérée comme un point fort sans vérification.");
+  if (legalNoticeStatus !== "detected_with_content") findings.push(noticeCopy[legalNoticeStatus].finding);
+  if (privacyPolicyStatus === "unverified") findings.push("La vérification de la politique de confidentialité reste incertaine.");
   if (privacyPolicyStatus === "not_detected") findings.push("Aucune politique de confidentialité ou information clairement identifiée sur la protection des données n’a été repérée.");
   if (privacyPolicyStatus === "detected_insufficient") findings.push("Une page ou un lien relatif à la confidentialité a été identifié, mais son contenu récupéré apparaît vide ou manifestement insuffisant. Sa présence ne doit pas être considérée comme une information RGPD complète sans vérification.");
   if (termsStatus === "detected_insufficient") findings.push("Une page ou un lien de conditions générales a été identifié, mais son contenu récupéré apparaît vide ou manifestement insuffisant. Sa simple présence ne doit pas être valorisée comme un élément contractuel complet.");
@@ -1761,7 +1753,7 @@ function buildLegalCompliance(
     cookieRejectSignalDetected,
     contactFormDetected,
     formPrivacySignalDetected,
-    legalUrlsChecked: legalPages.map((page) => page.url),
+    legalUrlsChecked: legalPages.filter(page => isLegalCandidate(page.heading + " " + page.text) || labels.has(page.url)).map(page => page.url),
     findings,
     limitations,
   };
@@ -2424,97 +2416,45 @@ export async function POST(
           homeFetch.html
         ),
       ];
-    const discovered =
-      discoverInternalLinks(
-        homeFetch.html,
-        homeUrl
-      );
-    const candidates =
-      discovered.filter(
-        (url) =>
-          url !==
-          homeUrl.toString()
-      );
-    const legalCandidates =
-      discovered
-        .filter(isLegalCandidate)
-        .slice(0, 5);
-    const legalPages: PageData[] = [];
-    for (const legalCandidate of legalCandidates) {
+    const labels = new Map<string, string>();
+    const home = homeUrl.toString();
+    const inspected = new Map([[home, inspectLegalPage(home, homeFetch.html)]]);
+    const discovered = discoverInternalLinks(homeFetch.html, homeUrl, labels);
+    const attempted = new Set([home]);
+    let partial = false;
+    async function inspect(candidate: string, includeInScores: boolean) {
+      attempted.add(candidate);
       try {
-        const fetched = await fetchHtml(legalCandidate);
+        const fetched = await fetchHtml(candidate);
         const finalUrl = new URL(fetched.finalUrl);
-        if (!isSameWebsite(finalUrl, homeUrl)) continue;
-        const page = buildPageData(finalUrl.toString(), fetched.html);
-        legalPages.push(page);
+        if (!isSameWebsite(finalUrl, homeUrl)) {
+          partial = true;
+          return;
+        }
+        const url = finalUrl.toString();
+        inspected.set(candidate, inspectLegalPage(url, fetched.html, url !== candidate));
+        discoverInternalLinks(fetched.html, finalUrl, labels);
+        if (includeInScores && !pages.some(page => page.url === url)) {
+          const page = buildPageData(url, fetched.html);
+          if (page.text.length >= 100) pages.push(page);
+        }
       } catch {
-        // Une page juridique inaccessible ne bloque pas l'audit.
+        partial = true;
       }
     }
-    const legalCompliance = buildLegalCompliance(
-      homeFetch.html,
-      discovered,
-      legalPages
-    );
-    for (
-      const candidate of
-      candidates
-    ) {
-      if (
-        pages.length >=
-        MAX_PAGES
-      ) {
-        break;
-      }
-      try {
-        const fetched =
-          await fetchHtml(
-            candidate
-          );
-        const finalUrl =
-          new URL(
-            fetched.finalUrl
-          );
-        if (
-          !isSameWebsite(
-            finalUrl,
-            homeUrl
-          )
-        ) {
-          continue;
-        }
-        const normalizedFinalUrl =
-          finalUrl.toString();
-        const alreadyAdded =
-          pages.some(
-            (page) =>
-              page.url ===
-              normalizedFinalUrl
-          );
-        if (
-          alreadyAdded
-        ) {
-          continue;
-        }
-        const page =
-          buildPageData(
-            normalizedFinalUrl,
-            fetched.html
-          );
-        if (
-          page.text.length <
-          100
-        ) {
-          continue;
-        }
-        pages.push(
-          page
-        );
-      } catch {
-        // Une page inaccessible
-        // ne bloque pas l'audit.
-      }
+    for (const candidate of discovered) {
+      if (pages.length >= MAX_PAGES || attempted.size >= MAX_PAGES + 3) break;
+      if (!attempted.has(candidate)) await inspect(candidate, true);
     }
+    // Même plafond de cinq lectures complémentaires, sans relire les pages déjà explorées.
+    for (let i = 0; i < 5; i++) {
+      const next = [...labels.keys()].filter(url => !attempted.has(url) && cleanDiscoveredUrl(url, homeUrl) === url)
+        .sort((a, b) => Number(notice.test(labels.get(b)!)) - Number(notice.test(labels.get(a)!)))[0];
+      if (!next) break;
+      await inspect(next, false);
+    }
+    const sparse = pages.length === 1 && inspected.get(home)!.text.length < 50;
+    const legalCompliance = buildLegalCompliance(homeFetch.html, labels, inspected, partial || sparse);
     const signals =
       buildSiteSignals(
         pages
@@ -2678,17 +2618,12 @@ CONFORMITÉ & OBLIGATIONS LÉGALES :
 Voici les constats automatisés du moteur :
 ${JSON.stringify(legalCompliance, null, 2)}
 Règles impératives :
-- traite ces éléments comme des points de vigilance importants lorsqu'une anomalie est réellement observée ;
-- tu peux signaler clairement un risque de non-conformité et recommander une vérification ou une correction rapide ;
-- n'écris jamais que le site est « illégal » ou juridiquement « non conforme » sur la seule base de ce pré-audit ;
-- n'invente aucune obligation ou sanction ;
-- distingue l'absence réellement observée d'une simple absence de détection ;
-- si une faiblesse juridique significative est détectée, elle peut figurer dans weaknesses et, selon son importance, dans priorities ;
-- un statut "detected_insufficient" signifie que le lien ou la page existe mais que son contenu récupéré est vide ou manifestement insuffisant : ne présente JAMAIS cette page dans strengths comme une présence juridique satisfaisante ;
-- seul un statut "detected_with_content" permet de mentionner positivement la présence d'un contenu juridique, sans pour autant certifier sa conformité ;
-- ne répète jamais deux fois le même constat de conformité ou de cookies sous des formulations différentes dans weaknesses, limitations ou priorities ;
-- les noms internes des signaux (par exemple cookieRejectSignalDetected) servent uniquement au raisonnement et ne doivent pas être reproduits dans le texte destiné à l'utilisateur ;
-- ne présente jamais l'absence de détection d'un bandeau dynamique comme la preuve qu'aucun bandeau n'existe.
+- Ne rédige rien sur les mentions légales, traitées séparément par Office. Distingue confidentialité, cookies et conditions générales.
+- Ne conclus jamais à une conformité ou une infraction. Un contrôle incertain ou un bandeau non visible dans le HTML est une limite, jamais une preuve d’absence.
+- Ne cite aucun identifiant interne. Présente un fait par point, son effet possible pour le visiteur puis une action concrète dans les priorités, sans répétition ni promesse.
+- Écris en français courant pour un artisan. Parle de bouton de contact, de confort de navigation, de haut ou de pied de page, de titres, de descriptions dans les résultats de recherche et de liens entre pages. Évite les anglicismes et le jargon (CTA, UX, UI, responsive, tracking, leads, backlinks, hero, landing page, headings). Explique les sigles utiles.
+Relis chaque phrase reformulée. Vérifie les articles, les contractions, le genre et le nombre. Évite les répétitions comme « décrire dans la description ».
+- Respecte les marques, citations, URL, données et extraits de code. Ne déduis pas la position à l’écran ou le confort sur smartphone du seul HTML.
 TON :
 - professionnel ;
 - mature ;
@@ -2720,15 +2655,15 @@ Retourne UNIQUEMENT cet objet JSON valide :
   ]
 }
 STRENGTHS :
-3 à 6 éléments utiles.
+Jusqu’à 6 éléments vérifiables.
 WEAKNESSES :
-3 à 6 éléments maximum.
+Jusqu’à 6 éléments.
 Pas de faux défaut pour remplir la liste.
 LIMITATIONS :
-2 à 5 éléments maximum.
+Jusqu’à 5 éléments.
 Uniquement des limites réellement importantes.
 PRIORITIES :
-Exactement 3 actions.
+Jusqu’à ${noticeCopy[legalCompliance.legalNoticeStatus].action ? 2 : 3} actions justifiées, chacune en une phrase courte.
 Classe-les selon leur impact business probable.
 `.trim();
     const completion =
@@ -2786,6 +2721,22 @@ Classe-les selon leur impact business probable.
       validateQualitativeAudit(
         parsedAudit
       );
+    // Les constats vérifiés doivent survivre à la sélection du modèle et à l’enregistrement.
+    const status = legalCompliance.legalNoticeStatus;
+    const { finding, action } = noticeCopy[status];
+    const mentions = /mentions? (?:légales?|legales?|juridiques?)|informations? légales?|conformité juridique|juridiquement (?:non )?conforme|site (?:est )?illégal|(?:non[ -])?conforme (?:au RGPD|à la loi)|infraction|en règle juridiquement/i;
+    for (const key of ["strengths", "weaknesses", "priorities", "limitations"] as const) {
+      qualitativeAudit[key] = [...new Set(qualitativeAudit[key].filter(item => !mentions.test(item)))];
+    }
+    if (mentions.test(qualitativeAudit.summary)) {
+      qualitativeAudit.summary = qualitativeAudit.summary.split(/(?<=[.!?])\s+/)
+        .filter(sentence => !mentions.test(sentence)).join(" ") || finding;
+    }
+    qualitativeAudit.limitations.unshift(action ? scope : scope + " " + finding);
+    if (action) {
+      qualitativeAudit.weaknesses.unshift(finding);
+      qualitativeAudit.priorities = [...qualitativeAudit.priorities.slice(0, 2), action];
+    }
     const audit:
       AuditResult = {
         ...scores,

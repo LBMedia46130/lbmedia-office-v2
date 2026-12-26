@@ -1,3 +1,4 @@
+import { clientText, reportScope, reportIntro, reportGeo, reportNext, noticeCopy } from "@/lib/audit-report-copy";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import AuditPrintButton from "@/components/companies/AuditPrintButton";
@@ -13,13 +14,16 @@ export default async function ClientReportPage({ params }: ClientReportPageProps
   const [company, audit] = await Promise.all([getCompanyById(id), getWebsiteAuditById(auditId)]);
   if (!company || !audit || String(audit.company_id ?? "") !== String(company.id)) notFound();
 
+  const current = reportScope(audit);
+  const uncertain = current?.includes(noticeCopy.unverified.finding);
+  const language = current ? clientText : toClientLanguage;
   const diagnosis = getWebsiteAuditCommercialDiagnosis(audit);
-  const clientSummary = toClientSummary(audit.summary);
-  const strengths = audit.strengths.slice(0, 4).map(toClientStrength);
-  const improvements = audit.weaknesses.slice(0, 5).map(toClientLanguage);
-  const priorities = audit.priorities.slice(0, 3).map(toClientLanguage);
-  const visibilityIssues = diagnosis.weaknesses.visibility.slice(0, 4).map(toClientLanguage);
-  const websiteIssues = diagnosis.weaknesses.website.slice(0, 4).map(toClientLanguage);
+  const clientSummary = (current ? clientText : toClientSummary)(audit.summary);
+  const strengths = audit.strengths.slice(0, 4).map(current ? clientText : toClientStrength);
+  const improvements = audit.weaknesses.slice(0, current ? undefined : 5).map(language);
+  const priorities = audit.priorities.slice(0, current ? undefined : 3).map(language);
+  const visibilityIssues = diagnosis.weaknesses.visibility.slice(0, 4).map(language);
+  const websiteIssues = diagnosis.weaknesses.website.slice(0, 4).map(language);
 
   return (
     <main className="client-report-root min-h-screen bg-slate-100">
@@ -59,12 +63,18 @@ export default async function ClientReportPage({ params }: ClientReportPageProps
           <ClientList eyebrow="Les acquis" title="Ce qui fonctionne bien" items={strengths} emptyText="Aucun point fort spécifique n’a été isolé lors de cette analyse." />
           <ClientList eyebrow="Les opportunités" title="Ce qui mérite d’être amélioré" items={improvements} emptyText="Aucun point d’amélioration prioritaire n’a été identifié." />
         </div>
+        {uncertain && <p className="mt-4 text-sm text-slate-600">{noticeCopy.unverified.finding}</p>}
 
         <section className="print-avoid mt-6 rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-indigo-600">Visibilité Google & IA</p><h2 className="mt-2 text-2xl font-bold text-slate-950">Être trouvé, compris et identifié au bon moment</h2>
+          {current ? <>
+            <p className="mt-4 max-w-4xl text-sm leading-7 text-slate-600">{reportIntro}</p>
+            <p className="mt-6 rounded-2xl bg-slate-50 px-5 py-4 text-xs leading-6 text-slate-500">{reportGeo}</p>
+          </> : <>
           <p className="mt-4 max-w-4xl text-sm leading-7 text-slate-600">La visibilité d’un site ne dépend plus uniquement de son référencement classique. Les moteurs de recherche, les résultats locaux et les assistants utilisant l’intelligence artificielle s’appuient sur la qualité, la précision et la structure des informations disponibles pour comprendre une entreprise, ses prestations et sa zone d’intervention.</p>
           <div className="mt-6 grid gap-5 lg:grid-cols-2"><VisibilityBlock title="Visibilité & acquisition" items={visibilityIssues} fallback="Les fondamentaux de visibilité relevés lors de l’audit sont globalement satisfaisants." /><VisibilityBlock title="Site & parcours" items={websiteIssues} fallback="Aucun frein majeur lié au parcours du site n’a été isolé dans cette analyse." /></div>
           <p className="mt-6 rounded-2xl bg-slate-50 px-5 py-4 text-xs leading-6 text-slate-500">Le score GEO / IA évalue ici les signaux présents sur le site qui facilitent la compréhension de l’entreprise par les moteurs et assistants IA. Il ne constitue pas une mesure de présence effective dans toutes les réponses générées par ces services.</p>
+          </>}
         </section>
 
         <section className="print-avoid mt-6 rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9">
@@ -72,7 +82,7 @@ export default async function ClientReportPage({ params }: ClientReportPageProps
           {priorities.length > 0 ? <ol className="mt-6 space-y-4">{priorities.map((priority,index)=><li key={`${priority}-${index}`} className="print-avoid flex gap-4 rounded-2xl border border-slate-200 bg-slate-50 px-5 py-4"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-bold text-white">{index+1}</div><p className="pt-1 text-sm leading-6 text-slate-700">{priority}</p></li>)}</ol> : <p className="mt-5 text-sm italic text-slate-400">Aucune priorité spécifique n’a été enregistrée pour cet audit.</p>}
         </section>
 
-        <section className="print-avoid mt-6 rounded-3xl border border-blue-200 bg-slate-950 p-7 text-white sm:p-9"><p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-300">Et maintenant ?</p><h2 className="mt-2 text-2xl font-bold">Transformer le diagnostic en actions concrètes</h2><p className="mt-4 max-w-3xl text-sm leading-7 text-slate-300">Cet audit permet d’identifier les principaux leviers d’amélioration du site. LBMedia peut vous accompagner pour définir les actions les plus adaptées à vos objectifs : optimisation du site, amélioration du référencement et de la visibilité locale, renforcement de la présence dans les environnements de recherche et d’IA, ou évolution plus globale du site lorsque cela est pertinent.</p><div className="mt-6 flex flex-wrap gap-x-8 gap-y-2 text-sm"><span className="font-semibold">LBMedia</span><span>Sites internet · SEO · GEO / IA</span></div></section>
+        <section className="print-avoid mt-6 rounded-3xl border border-blue-200 bg-slate-950 p-7 text-white sm:p-9"><p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-300">Et maintenant ?</p><h2 className="mt-2 text-2xl font-bold">Transformer le diagnostic en actions concrètes</h2><p className="mt-4 max-w-3xl text-sm leading-7 text-slate-300">{current ? reportNext : "Cet audit permet d’identifier les principaux leviers d’amélioration du site. LBMedia peut vous accompagner pour définir les actions les plus adaptées à vos objectifs : optimisation du site, amélioration du référencement et de la visibilité locale, renforcement de la présence dans les environnements de recherche et d’IA, ou évolution plus globale du site lorsque cela est pertinent."}</p><div className="mt-6 flex flex-wrap gap-x-8 gap-y-2 text-sm"><span className="font-semibold">LBMedia</span><span>Sites internet · SEO · GEO / IA</span></div></section>
 
         <footer className="mt-7 pb-8 text-center text-xs leading-5 text-slate-400"><p>Audit réalisé à partir des éléments accessibles sur le site au moment de l’analyse.</p><p className="mt-1">Certaines données externes ou privées peuvent nécessiter des vérifications complémentaires.</p></footer>
       </div>

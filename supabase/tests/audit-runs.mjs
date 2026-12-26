@@ -175,16 +175,10 @@ test("Migration additive 2.8.0.3, concurrence, reprise, expiration et RLS", asyn
 test("Moteur 1.1 intact, scores et synthèse de référence sur site simulé", async () => {
   const { createHash } = await import("node:crypto");
   const file = "app/api/audit/route.ts";
-  const bytes = Buffer.from(
-    fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n"),
-  );
-  assert.equal(
-    createHash("sha1")
-      .update("blob " + bytes.length + "\0")
-      .update(bytes)
-      .digest("hex"),
-    "e630c93b75f04676dec49653b3242139296109ca",
-  );
+  // Référence a40dfd5 : figer le calcul des notes indépendamment des textes commerciaux.
+  const source = fs.readFileSync(file, "utf8").replaceAll("\r\n", "\n");
+  const scoring = source.slice(source.indexOf("function clampScore("), source.indexOf("function getStringArray("));
+  assert.equal(createHash("sha256").update(scoring).digest("hex"), "c87f5b6bd523a1a88757cd5f58e723f40eb5954dd82d58630502cd9f9ec0b1ae");
   const html =
     '<html lang="fr"><head><title>Le jardin des arts · Cahors</title><meta name="viewport" content="width=device-width"><meta name="description" content="Découvrez nos ateliers de peinture à Cahors."></head><body><h1>Atelier de peinture à Cahors</h1><p>Nos services, nos tarifs et nos réalisations. Contactez-nous pour un devis gratuit.</p></body></html>';
   const brief = {
@@ -216,8 +210,15 @@ test("Moteur 1.1 intact, scores et synthèse de référence sur site simulé", a
   const response = await engine.POST(http({ url }));
   const result = await response.json();
   assert.equal(result.scoringVersion, "1.1", result.message);
+  function assertNotice(text) {
+    assert.match(text, /mentions légales/);
+    return text;
+  }
   assert.deepEqual(result.audit, {
     ...brief,
+    weaknesses: [assertNotice(result.audit.weaknesses[0]), ...brief.weaknesses],
+    priorities: [...brief.priorities, assertNotice(result.audit.priorities[1])],
+    limitations: [assertNotice(result.audit.limitations[0])],
     globalScore: 31,
     positioningScore: 15,
     conversionScore: 65,
@@ -353,9 +354,7 @@ test("PDF client sans prospection, contrôle entreprise et empreinte de la propo
   };
   const loader = testLoader({
     "@/lib/office-sales-user": { officeUser: async () => true },
-    "@/lib/audit-prospection-report": await import(
-      "../../lib/audit-prospection-report.ts"
-    ),
+    "pdf-lib": createRequire(import.meta.url)("pdf-lib"),
     "@/lib/supabase-admin": {
       supabaseAdmin: {
         from(table) {

@@ -1,3 +1,4 @@
+import { clientText, reportScope, reportIntro, reportGeo, reportNext, noticeCopy } from "@/lib/audit-report-copy";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { WebsiteAudit } from "@/lib/website-audits";
 
@@ -5,7 +6,7 @@ export type ClientReportAudit = Pick<WebsiteAudit,
   "website_url" | "pages_analyzed" | "global_score" | "positioning_score" |
   "conversion_score" | "seo_score" | "local_seo_score" | "geo_score" |
   "summary" | "strengths" | "weaknesses" | "priorities"
->;
+> & { limitations?: string[] | null };
 
 function toClientLanguage(value: string) {
   const lower = value.toLowerCase();
@@ -201,7 +202,8 @@ function wrapPdfText(
   text: string,
   font: { widthOfTextAtSize: (text: string, size: number) => number },
   size: number,
-  maxWidth: number
+  maxWidth: number,
+  breakLongWords = false
 ) {
   const words = sanitizePdfText(text).split(" ").filter(Boolean);
   const lines: string[] = [];
@@ -214,6 +216,16 @@ function wrapPdfText(
     } else {
       if (line) lines.push(line);
       line = word;
+      if (breakLongWords && font.widthOfTextAtSize(word, size) > maxWidth) {
+        line = "";
+        for (const char of word) {
+          if (font.widthOfTextAtSize(line + char, size) > maxWidth) {
+            lines.push(line);
+            line = "";
+          }
+          line += char;
+        }
+      }
     }
   }
 
@@ -230,12 +242,15 @@ export async function generateClientReportPdf({
   audit: ClientReportAudit;
   diagnosis: { weaknesses: { visibility: string[]; website: string[] } };
 }) {
+  const current = reportScope(audit);
+  const uncertain = current?.includes(noticeCopy.unverified.finding);
+  const language = current ? clientText : toClientLanguage;
   const pdf = await PDFDocument.create({ updateMetadata: false });
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
 
-  const pageWidth = 595.28;
-  const pageHeight = 841.89;
+  let page = pdf.addPage();
+  const { width: pageWidth, height: pageHeight } = page.getSize();
   const margin = 46;
   const contentWidth = pageWidth - margin * 2;
   const blue = rgb(0.086, 0.435, 0.773);
@@ -243,12 +258,11 @@ export async function generateClientReportPdf({
   const gray = rgb(0.34, 0.39, 0.47);
   const light = rgb(0.95, 0.97, 0.99);
 
-  let page = pdf.addPage([pageWidth, pageHeight]);
   let y = pageHeight - margin;
 
   const ensureSpace = (needed: number) => {
     if (y - needed < margin) {
-      page = pdf.addPage([pageWidth, pageHeight]);
+      page = pdf.addPage();
       y = pageHeight - margin;
     }
   };
@@ -270,10 +284,11 @@ export async function generateClientReportPdf({
     const indent = options.indent ?? 0;
     const gapAfter = options.gapAfter ?? 7;
     const maxWidth = options.maxWidth ?? contentWidth - indent;
-    const lines = wrapPdfText(value, font, size, maxWidth);
+    const lines = wrapPdfText(value, font, size, maxWidth, !!current);
     const lineHeight = size * 1.42;
     ensureSpace(lines.length * lineHeight + gapAfter);
     for (const line of lines) {
+      if (current) ensureSpace(lineHeight);
       page.drawText(line, {
         x: margin + indent,
         y,
@@ -287,7 +302,7 @@ export async function generateClientReportPdf({
   };
 
   const heading = (value: string) => {
-    ensureSpace(34);
+    ensureSpace(current ? 95 : 34);
     y -= 4;
     drawText(value, {
       size: 16,
@@ -299,7 +314,8 @@ export async function generateClientReportPdf({
 
   const bulletList = (items: string[]) => {
     for (const item of items) {
-      ensureSpace(28);
+      const lines = wrapPdfText(item, regular, 10, contentWidth - 22, !!current);
+      ensureSpace(current ? lines.length * 14 + 5 : 28);
       page.drawText("-", {
         x: margin + 2,
         y,
@@ -307,8 +323,8 @@ export async function generateClientReportPdf({
         font: bold,
         color: blue,
       });
-      const lines = wrapPdfText(item, regular, 10, contentWidth - 22);
       for (const line of lines) {
+        if (current) ensureSpace(14);
         page.drawText(line, {
           x: margin + 18,
           y,
@@ -383,12 +399,12 @@ export async function generateClientReportPdf({
   y -= 92;
 
   heading("Votre site aujourd'hui");
-  drawText(toClientSummary(audit.summary), { size: 10, color: gray, gapAfter: 12 });
+  drawText((current ? clientText : toClientSummary)(audit.summary), { size: 10, color: gray, gapAfter: 12 });
 
   heading("Les 5 indicateurs");
   const scores = [
     ["Positionnement", audit.positioning_score],
-    ["Conversion", audit.conversion_score],
+    [current ? "Facilité de prise de contact" : "Conversion", audit.conversion_score],
     ["SEO", audit.seo_score],
     ["SEO local", audit.local_seo_score],
     ["GEO / IA", audit.geo_score],
@@ -399,38 +415,44 @@ export async function generateClientReportPdf({
   y -= 6;
 
   heading("Ce qui fonctionne bien");
-  const strengths = (audit.strengths ?? []).slice(0, 4).map(toClientStrength);
+  const strengths = (audit.strengths ?? []).slice(0, 4).map(current ? clientText : toClientStrength);
   if (strengths.length) bulletList(strengths);
   else drawText("Aucun point fort spécifique n'a été isolé lors de cette analyse.", { color: gray });
 
   heading("Ce qui mérite d'être amélioré");
-  const improvements = (audit.weaknesses ?? []).slice(0, 5).map(toClientLanguage);
+  const improvements = (audit.weaknesses ?? []).slice(0, current ? undefined : 5).map(language);
   if (improvements.length) bulletList(improvements);
   else drawText("Aucun point d'amélioration prioritaire n'a été identifié.", { color: gray });
 
+  if (uncertain) drawText(noticeCopy.unverified.finding, { color: gray });
+  if (current) ensureSpace(130);
   heading("Visibilité Google & IA");
-  drawText(
-    "La visibilité d'un site ne dépend plus uniquement de son référencement classique. Les moteurs de recherche, les résultats locaux et les assistants utilisant l'intelligence artificielle s'appuient sur la qualité, la précision et la structure des informations disponibles pour comprendre une entreprise, ses prestations et sa zone d'intervention.",
-    { color: gray, gapAfter: 10 }
-  );
+  if (current) {
+    drawText(reportIntro, { color: gray });
+    drawText(reportGeo, { size: 8.5, color: gray, gapAfter: 12 });
+  } else {
+    drawText(
+      "La visibilité d'un site ne dépend plus uniquement de son référencement classique. Les moteurs de recherche, les résultats locaux et les assistants utilisant l'intelligence artificielle s'appuient sur la qualité, la précision et la structure des informations disponibles pour comprendre une entreprise, ses prestations et sa zone d'intervention.",
+      { color: gray, gapAfter: 10 }
+    );
 
-  drawText("Visibilité & acquisition", { font: bold, gapAfter: 5 });
-  const visibilityIssues = (diagnosis?.weaknesses?.visibility ?? []).slice(0, 4).map(toClientLanguage);
-  if (visibilityIssues.length) bulletList(visibilityIssues);
-  else drawText("Les fondamentaux de visibilité relevés lors de l'audit sont globalement satisfaisants.", { color: gray });
+    drawText("Visibilité & acquisition", { font: bold, gapAfter: 5 });
+    const visibilityIssues = (diagnosis?.weaknesses?.visibility ?? []).slice(0, 4).map(language);
+    if (visibilityIssues.length) bulletList(visibilityIssues);
+    else drawText("Les fondamentaux de visibilité relevés lors de l'audit sont globalement satisfaisants.", { color: gray });
 
-  drawText("Site & parcours", { font: bold, gapAfter: 5 });
-  const websiteIssues = (diagnosis?.weaknesses?.website ?? []).slice(0, 4).map(toClientLanguage);
-  if (websiteIssues.length) bulletList(websiteIssues);
-  else drawText("Aucun frein majeur lié au parcours du site n'a été isolé dans cette analyse.", { color: gray });
+    drawText("Site & parcours", { font: bold, gapAfter: 5 });
+    const websiteIssues = (diagnosis?.weaknesses?.website ?? []).slice(0, 4).map(language);
+    if (websiteIssues.length) bulletList(websiteIssues);
+    else drawText("Aucun frein majeur lié au parcours du site n'a été isolé dans cette analyse.", { color: gray });
 
-  drawText(
-    "Le score GEO / IA évalue ici les signaux présents sur le site qui facilitent la compréhension de l'entreprise par les moteurs et assistants IA. Il ne constitue pas une mesure de présence effective dans toutes les réponses générées par ces services.",
-    { size: 8.5, color: gray, gapAfter: 12 }
-  );
-
+    drawText(
+      "Le score GEO / IA évalue ici les signaux présents sur le site qui facilitent la compréhension de l'entreprise par les moteurs et assistants IA. Il ne constitue pas une mesure de présence effective dans toutes les réponses générées par ces services.",
+      { size: 8.5, color: gray, gapAfter: 12 }
+    );
+  }
   heading("Les actions à privilégier");
-  const priorities = (audit.priorities ?? []).slice(0, 3).map(toClientLanguage);
+  const priorities = (audit.priorities ?? []).slice(0, current ? undefined : 3).map(language);
   if (priorities.length) {
     priorities.forEach((priority: string, index: number) => {
       drawText(`${index + 1}. ${priority}`, { size: 10, gapAfter: 7 });
@@ -439,9 +461,10 @@ export async function generateClientReportPdf({
     drawText("Aucune priorité spécifique n'a été enregistrée pour cet audit.", { color: gray });
   }
 
+  if (current) ensureSpace(145);
   heading("Et maintenant ?");
   drawText(
-    "Cet audit permet d'identifier les principaux leviers d'amélioration du site. LBMedia peut vous accompagner pour définir les actions les plus adaptées à vos objectifs : optimisation du site, amélioration du référencement et de la visibilité locale, renforcement de la présence dans les environnements de recherche et d'IA, ou évolution plus globale du site lorsque cela est pertinent.",
+    current ? reportNext : "Cet audit permet d'identifier les principaux leviers d'amélioration du site. LBMedia peut vous accompagner pour définir les actions les plus adaptées à vos objectifs : optimisation du site, amélioration du référencement et de la visibilité locale, renforcement de la présence dans les environnements de recherche et d'IA, ou évolution plus globale du site lorsque cela est pertinent.",
     { color: gray, gapAfter: 8 }
   );
   drawText("LBMedia - Sites internet - SEO - GEO / IA", {

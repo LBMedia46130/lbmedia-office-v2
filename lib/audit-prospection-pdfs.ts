@@ -1,3 +1,4 @@
+import { reportScope } from "@/lib/audit-report-copy";
 import { createHash } from "node:crypto";
 import { generateClientReportPdf, type ClientReportAudit } from "@/lib/audit-prospection-report";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -48,6 +49,7 @@ function hash(value: string | Buffer) {
 export function auditReportSource(source: PdfSource, companyName: string, audit: ClientReportAudit) {
   return hash(JSON.stringify([
     source.id, source.company_id, source.website_audit_id, companyName,
+    ...(reportScope(audit) ? [reportScope(audit)] : []),
     ...AUDIT_FIELDS.split(",").map((field) => audit[field as keyof ClientReportAudit]),
   ]));
 }
@@ -131,7 +133,7 @@ export async function loadStoredProposal(owner: Pick<PdfSource, "id" | "company_
 
 export async function loadAuditReport(source: Omit<PdfSource,"id"> & {id?: string}) {
   const [audit, company] = await Promise.all([
-    supabaseAdmin.from("website_audits").select(AUDIT_FIELDS).eq("id", source.website_audit_id ?? "").eq("company_id",source.company_id).maybeSingle(),
+    supabaseAdmin.from("website_audits").select(`${AUDIT_FIELDS},limitations`).eq("id", source.website_audit_id ?? "").eq("company_id",source.company_id).maybeSingle(),
     supabaseAdmin.from("companies").select("name").eq("id", source.company_id).maybeSingle(),
   ]);
   if (audit.error || !audit.data || company.error || !company.data) {

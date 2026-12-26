@@ -1,3 +1,4 @@
+import { clientText, reportScope } from "@/lib/audit-report-copy";
 import {
   NextRequest,
   NextResponse,
@@ -61,6 +62,7 @@ type ImageAsset = {
 };
 
 type AuditContent = {
+  limitations?: string[] | null;
   website_url: string;
   priorities:
     | string[]
@@ -243,6 +245,7 @@ export async function POST(
                 website_url,
                 priorities,
                 weaknesses,
+                limitations,
                 summary
               `
             )
@@ -763,7 +766,7 @@ export async function POST(
       improvementPoints
     ) {
       const fullText =
-        `${point.title} - ${point.description}`;
+        point.title ? `${point.title} - ${point.description}` : point.description;
 
       const lines =
         wrapText(
@@ -773,6 +776,10 @@ export async function POST(
           reasonsWidth - 46
         );
 
+      if (!point.title && (
+        lines.length > 2 || bulletY - (lines.length - 1) * 10 < reasonsTop - reasonsHeight + 6 ||
+        lines.some(line => font.widthOfTextAtSize(line, 8.2) > reasonsWidth - 46)
+      )) continue;
       page.drawText(
         "•",
         {
@@ -1271,6 +1278,15 @@ function buildImprovementPoints(
     | AuditContent
     | null
 ): ImprovementPoint[] {
+  if (audit && reportScope(audit)) {
+    // Reprendre uniquement les actions de cet audit, sans compléter la liste par défaut.
+    return normalizeStringArray(audit.priorities)
+      .sort((a, b) => Number(b.includes("mentions légales")) - Number(a.includes("mentions légales")))
+      .slice(0, 3).map((text) => ({
+        title: "",
+        description: clientText(text),
+      }));
+  }
   const sourceText =
     [
       audit?.summary ?? "",
