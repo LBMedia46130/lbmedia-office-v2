@@ -300,6 +300,24 @@ export default function PublicationEditor({
     publication.link_url || publication.content?.trim() ? "keep" : "article",
   );
   const [isLoadingArticleLink, setIsLoadingArticleLink] = useState(false);
+  const [deliveryCheck, setDeliveryCheck] = useState<{ publication: Publication; waiting: string | null } | null>(null);
+  const deliveryWaiting = deliveryCheck?.publication === publication && status === "scheduled" ? deliveryCheck.waiting : null;
+
+  useEffect(() => {
+    if (!publication.news_id || publication.status !== "scheduled" || !["facebook", "linkedin", "google_business"].includes(publication.channel) ||
+        (!publication.link_url && !/https?:\/\//i.test(publication.content))) return;
+    const controller = new AbortController();
+    async function read() {
+      try {
+        const response = await fetch(`/api/publications/${publication.id}/article-link?delivery`, { cache: "no-store", signal: controller.signal });
+        const data = await response.json();
+        if (!controller.signal.aborted && response.ok) setDeliveryCheck({ publication, waiting: data.waiting ?? null });
+      } catch { /* La vérification est répétée côté serveur au moment de publier. */ }
+    }
+    void read();
+    const interval = setInterval(read, 30_000);
+    return () => { controller.abort(); clearInterval(interval); };
+  }, [publication]);
 
   useEffect(() => {
     syncFields(publication, false);
@@ -1577,6 +1595,8 @@ export default function PublicationEditor({
             }
           />
         ) : null}
+
+        {deliveryWaiting && <p role="status" className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{deliveryWaiting}</p>}
 
         {channel === "brevo" &&
         status === "scheduled" ? (

@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import VisualOptions from "@/components/news/VisualOptions";
+import WordPressSchedule from "@/components/news/WordPressSchedule";
 import {
   FormEvent,
   useState,
@@ -26,6 +27,7 @@ type NewsEditorProps = {
   news: News;
   publications: PublicationTarget[];
   websitePublication: Publication;
+  nativeWordPress?: boolean;
 };
 
 const statusOptions: {
@@ -101,6 +103,7 @@ export default function NewsEditor({
   news,
   publications,
   websitePublication,
+  nativeWordPress = false,
 }: NewsEditorProps) {
   const router = useRouter();
 
@@ -213,9 +216,13 @@ export default function NewsEditor({
     websitePublication.status !== "published" &&
     status !== "published";
 
+  const managedDelivery = nativeWordPress && ["scheduled", "published"].includes(websitePublication.status);
+  const editorialStatus = managedDelivery ? websitePublication.status :
+    nativeWordPress && !["draft", "ready"].includes(status) ? "draft" : status;
+
   function validatePlanning() {
     if (
-      status === "scheduled" &&
+      !nativeWordPress && status === "scheduled" &&
       !scheduledAt
     ) {
       throw new Error(
@@ -247,7 +254,7 @@ export default function NewsEditor({
         body: JSON.stringify({
           title: cleanTitle,
           content: content.trim(),
-          status,
+          ...(!managedDelivery ? { status: editorialStatus } : {}),
           ...(includeImage && imageUrl.trim() !== savedImageUrl
             ? { image_url: imageUrl.trim() || null }
             : {}),
@@ -288,7 +295,7 @@ export default function NewsEditor({
         body: JSON.stringify({
           title: title.trim(),
           content: content.trim(),
-          status,
+          ...(nativeWordPress ? {} : { status, scheduled_at: status === "scheduled" ? toIsoDateTime(scheduledAt) : null }),
           link_url:
             sourceUrl.trim() || null,
           focus_keyword:
@@ -303,12 +310,6 @@ export default function NewsEditor({
             metaDescription.trim() || null,
           image_alt:
             imageAlt.trim() || null,
-          scheduled_at:
-            status === "scheduled"
-              ? toIsoDateTime(
-                  scheduledAt
-                )
-              : null,
         }),
       }
     );
@@ -780,7 +781,7 @@ export default function NewsEditor({
 
     const confirmed =
       window.confirm(
-        "Créer ou mettre à jour le brouillon WordPress avec cette actualité ?"
+        nativeWordPress && hasWordPressPost ? "Mettre à jour le contenu de l’article WordPress ? S’il est publié, les changements seront visibles immédiatement." : "Créer ou mettre à jour le brouillon WordPress avec cette actualité ?"
       );
 
     if (!confirmed) {
@@ -818,7 +819,7 @@ export default function NewsEditor({
 
       setMessage(
         result.action === "updated"
-          ? "Brouillon WordPress mis à jour."
+          ? nativeWordPress ? "Contenu WordPress mis à jour." : "Brouillon WordPress mis à jour."
           : "Brouillon WordPress créé."
       );
 
@@ -1192,7 +1193,7 @@ export default function NewsEditor({
 
               <select
                 id="status"
-                value={status}
+                value={editorialStatus}
                 onChange={(event) => {
                   const nextStatus =
                     event.target
@@ -1207,10 +1208,10 @@ export default function NewsEditor({
                     setScheduledAt("");
                   }
                 }}
-                disabled={isBusy}
+                disabled={isBusy || managedDelivery}
                 className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-50 disabled:opacity-60"
               >
-                {statusOptions.map(
+                {statusOptions.filter(option => !nativeWordPress || managedDelivery || ["draft", "ready"].includes(option.value)).map(
                   (option) => (
                     <option
                       key={
@@ -1228,7 +1229,7 @@ export default function NewsEditor({
             </div>
           </div>
 
-          {status ===
+          {!nativeWordPress && status ===
           "scheduled" ? (
             <div className="rounded-2xl border border-cyan-200 bg-cyan-50 p-5">
               <div className="flex items-start gap-3">
@@ -1680,11 +1681,11 @@ export default function NewsEditor({
                 {isPublishingWordPressDraft
                   ? "Envoi vers WordPress..."
                   : hasWordPressPost
-                    ? "Mettre à jour le brouillon"
+                    ? nativeWordPress ? "Actualiser le contenu WordPress" : "Mettre à jour le brouillon"
                     : "Envoyer en brouillon"}
               </button>
 
-              {hasWordPressPost &&
+              {!nativeWordPress && hasWordPressPost &&
               websitePublication.status !==
                 "published" ? (
                 <button
@@ -1702,6 +1703,8 @@ export default function NewsEditor({
               ) : null}
             </div>
           </div>
+          {nativeWordPress && hasWordPressPost && <WordPressSchedule id={websitePublication.id}
+            officeDate={websitePublication.scheduled_at} disabled={isBusy} onChange={() => router.refresh()} />}
         </div>
       </section>
 

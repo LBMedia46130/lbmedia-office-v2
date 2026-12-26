@@ -9,6 +9,7 @@ import {
 } from "@/lib/news";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { wordpressNativeScheduling } from "@/lib/wordpress-schedule";
 
 type UpdatePublicationWithBrief = UpdatePublicationInput & {
   brief?: string | null;
@@ -116,6 +117,11 @@ export async function PATCH(
         status: 404,
       }
     );
+  }
+  if (currentPublication.channel === "website" && wordpressNativeScheduling() &&
+      (currentPublication.wordpress_schedule_state && currentPublication.wordpress_schedule_state !== "future" || body.scheduled_at != null || body.status === "scheduled" || body.status === "published" ||
+       (["scheduled", "published"].includes(currentPublication.status) && (body.status !== undefined || body.scheduled_at !== undefined)))) {
+    return NextResponse.json({ success: false, message: "Gère la diffusion dans le panneau WordPress." }, { status: 409 });
   }
 
   if (currentPublication.channel === "linkedin" && linkedInMode() === "paused") return NextResponse.json({ success: false, message: "Le parcours LinkedIn est suspendu." }, { status: 503 });
@@ -397,7 +403,7 @@ export async function PATCH(
     .from("publications")
     .update(updateData)
     .eq("id", id);
-  if (preparingFacebook || currentPublication.channel === "google_business") {
+  if (preparingFacebook || currentPublication.channel === "google_business" || (currentPublication.channel === "website" && wordpressNativeScheduling())) {
     update = update.eq("status", currentPublication.status);
     update = currentPublication.updated_at
       ? update.eq("updated_at", currentPublication.updated_at)

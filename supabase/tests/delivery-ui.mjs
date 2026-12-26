@@ -43,6 +43,7 @@ const rows = [
   google_business_delivery: i === 7 ? { phase: "scheduled", requestedAt: date } : null,
   brevo_send_approved_at: null,
 }));
+rows[5].wordpress_post_id = 71;
 const writes = [];
 const adapter = http.createServer((req, res) => {
   const url = new URL(req.url, mock);
@@ -110,6 +111,7 @@ const app = spawn(
     stdio: ["ignore", "pipe", "inherit"],
     env: {
       ...process.env,
+      WORDPRESS_NATIVE_SCHEDULING: "true",
       VERCEL_ENV: "preview",
       NEXT_TELEMETRY_DISABLED: "1",
       NEXT_PUBLIC_SUPABASE_URL: mock,
@@ -220,7 +222,40 @@ try {
     .locator('a[href="/news/article"]')
     .getByText(/automatique WordPress/)
     .waitFor();
+  let wp = { success: true, status: "future", date };
+  const actions = [];
+  await page.route("**/wordpress-schedule", async route => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON();
+      actions.push(body.action);
+      if (body.action === "cancel") wp = { success: true, status: "draft", date: null };
+      if (body.action === "schedule") wp = { success: true, status: "future", date };
+    }
+    await route.fulfill({ json: wp });
+  });
   await page.goto(base + "/news/article?channel=facebook");
+  const panel = page.locator("section").filter({ hasText: "Actualiser le statut WordPress" }).last();
+  await panel.getByText(/Programmé sur WordPress/).first().waitFor();
+  const wpInput = panel.locator("input[type=datetime-local]");
+  const paris = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short" }).format(new Date(date)).replace(" ", "T");
+  assert.equal(await wpInput.inputValue(), paris);
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const button of ["Modifier la programmation", "Annuler la programmation", "Publier maintenant", "Actualiser le statut WordPress"]) {
+      const box = await panel.getByRole("button", { name: button }).boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= width, button + " à " + width);
+    }
+  }
+  for (const name of ["Modifier la programmation", "Annuler la programmation", "Programmer sur WordPress"]) {
+    if (name === "Programmer sur WordPress") await wpInput.fill(paris);
+    page.once("dialog", dialog => dialog.accept());
+    await Promise.all([page.waitForResponse(r => r.url().endsWith("/wordpress-schedule") && r.request().method() === "POST"),
+      panel.getByRole("button", { name }).click()]);
+  }
+  await panel.getByRole("button", { name: "Modifier la programmation" }).waitFor();
+  assert.deepEqual(actions, ["schedule", "cancel", "schedule"]);
+  console.log("WordPress simulé : Paris, commandes à 1366 et 390 px, déplacement, annulation et programmation OK");
+  await page.setViewportSize({ width: 1366, height: 900 });
   await page
     .getByText(/automatique WordPress/)
     .first()

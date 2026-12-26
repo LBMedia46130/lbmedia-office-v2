@@ -25,7 +25,19 @@ try {
   const dump = async () => (await db.query("SELECT id,channel,status,content,published_at,published_url,scheduled_at,updated_at FROM publications ORDER BY id")).rows;
   const before = await dump();
   await db.exec(await sql('202612130001_google_business_delivery.sql'));
+  await db.exec(await sql('202612260001_wordpress_schedule.sql'));
   assert.deepEqual(await dump(), before);
+  await db.exec("SET ROLE authenticated");
+  await assert.rejects(db.exec("UPDATE publications SET wordpress_schedule_state='schedule' WHERE id='wordpress'"), /réservée/);
+  await db.exec("RESET ROLE; SET ROLE service_role");
+  await assert.rejects(db.exec("UPDATE publications SET wordpress_schedule_state='schedule' WHERE id='linkedin'"), /wordpress_schedule_channel/);
+  const wpClaim = "UPDATE publications SET wordpress_schedule_state='schedule' WHERE id='wordpress' AND wordpress_schedule_state IS NULL RETURNING id";
+  assert.equal((await db.query(wpClaim)).rows.length, 1);
+  assert.equal((await db.query(wpClaim)).rows.length, 0);
+  await assert.rejects(db.exec("DELETE FROM publications WHERE id='wordpress'"), /avant suppression/);
+  await db.exec("UPDATE publications SET wordpress_schedule_state=NULL WHERE id='wordpress'; RESET ROLE");
+  assert.deepEqual(await dump(), before);
+  console.log('PASS WordPress : droits, réservation unique, suppression bloquée, anciennes dates intactes');
   console.log('PASS migration additive : huit archives fictives et trois programmations hors Google inchangées');
   const reserve = "UPDATE publications SET google_business_delivery='{\"phase\":\"submitting\"}', updated_at='2025-01-02T00:00:00Z' " +
     "WHERE id='google' AND updated_at='2025-01-01T00:00:00Z' RETURNING id";

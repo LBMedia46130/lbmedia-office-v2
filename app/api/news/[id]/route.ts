@@ -1,3 +1,4 @@
+import { wordpressNativeScheduling } from "@/lib/wordpress-schedule";
 import { NextResponse } from "next/server";
 
 import {
@@ -162,7 +163,7 @@ export async function PATCH(
   } = await supabaseAdmin
     .from("publications")
     .select(
-      "id, status, scheduled_at, published_at"
+      "id, status, scheduled_at, published_at, wordpress_schedule_state"
     )
     .eq("news_id", id)
     .eq("channel", "website")
@@ -181,6 +182,11 @@ export async function PATCH(
         status: 500,
       }
     );
+  }
+
+  if (wordpressNativeScheduling() && websitePublication && body.status !== undefined &&
+      (websitePublication.wordpress_schedule_state || ["scheduled", "published"].includes(body.status) || ["scheduled", "published"].includes(websitePublication.status))) {
+    return NextResponse.json({ success: false, message: "Gère la diffusion dans le panneau WordPress." }, { status: 409 });
   }
 
   if (
@@ -318,6 +324,7 @@ export async function PATCH(
     } = await supabaseAdmin
       .from("publications")
       .update(websiteUpdate)
+      .eq("status", websitePublication.status)
       .eq(
         "id",
         websitePublication.id
@@ -387,6 +394,9 @@ export async function DELETE(
     );
   }
 
+  if (wordpressNativeScheduling() && currentNews.status === "scheduled") {
+    return NextResponse.json({ success: false, message: "Annule la programmation WordPress avant de supprimer cette actualité." }, { status: 409 });
+  }
   if (currentNews.status === "published") {
     return NextResponse.json(
       {

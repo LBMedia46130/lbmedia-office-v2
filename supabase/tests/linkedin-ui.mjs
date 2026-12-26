@@ -73,7 +73,7 @@ const load=testLoader({react:React,'react/jsx-runtime':require('react/jsx-runtim
 }},
   {window,document,navigator,crypto:globalThis.crypto,fetch});
 const Editor=load('components/news/PublicationEditor.tsx').default;
-const show=()=>render(React.createElement(Editor,{publication:structuredClone(state),label:'LinkedIn'}));
+const show=()=>render(React.createElement(Editor,{publication:structuredClone(state),label:'LinkedIn',locks:{linkedin:null},facebookManualBlock:null}));
 let checks=0;
 async function check(label,fn){await fn();checks++;console.log('PASS',label);cleanup();}
 try {
@@ -126,6 +126,7 @@ try {
     fireEvent.change(document.querySelector('input[type="datetime-local"]'),{target:{value:'2099-12-01T10:00'}});
     fireEvent.click(screen.getByRole('button',{name:'Planifier',exact:true}));
     await waitFor(()=>assert.equal(state.status,'scheduled'));assert.ok(state.scheduled_at);assert.equal(posts,0);
+    await screen.findByText('Publication planifiée');
   });
   await check('other support renders without any LinkedIn request',async()=>{
     state={...initial(),channel:'facebook',status:'ready'};requests=0;show();
@@ -139,7 +140,7 @@ try {
       { ...initial(), news_id: 'article', group_id: null, channel: 'facebook', status: 'draft', content: '' },
     ];
     const stale = structuredClone(tabRows);
-    const tabs = rows => React.createElement(Tabs, { publications: rows });
+    const tabs = rows => React.createElement(Tabs, { publications: rows, locks: { linkedin: null }, facebookManualBlock: null });
     const select = channel => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${channel}.*Réseau`) }));
     const generate = async channel => {
       select(channel);

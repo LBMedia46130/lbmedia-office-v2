@@ -5,6 +5,7 @@ import { publishFacebook } from "@/lib/facebook-publishing";
 import { POST as publishLinkedInPost } from "@/app/api/publications/[id]/publish-linkedin/route";
 import { createHash } from "node:crypto";
 import { linkedInMode } from "@/lib/linkedin-workflow";
+import { pendingWordPressChange, wordpressNativeScheduling, wordpressState, syncWordPressState, type WordPressOfficePublication } from "@/lib/wordpress-schedule";
 import { linkedInMessage } from "@/lib/linkedin-contract";
 import { syncGoogleBusinessPublications } from "@/lib/google-business-publishing";
 type ScheduledPublication = {
@@ -47,28 +48,6 @@ function getBlockedMessage(
       return "Publication externe bloquée par sécurité.";
   }
 }
-function getWordPressConfig() {
-  const wordpressUrl =
-    process.env.WORDPRESS_URL;
-  const username =
-    process.env.WORDPRESS_USERNAME;
-  const appPassword =
-    process.env.WORDPRESS_APP_PASSWORD;
-  if (
-    !wordpressUrl ||
-    !username ||
-    !appPassword
-  ) {
-    throw new Error(
-      "Configuration WordPress incomplète."
-    );
-  }
-  return {
-    wordpressUrl,
-    username,
-    appPassword,
-  };
-}
 function formatExternalError(
   data: unknown
 ) {
@@ -81,142 +60,25 @@ function formatExternalError(
     return "Réponse externe illisible.";
   }
 }
-async function publishWordPress(
-  publication: ScheduledPublication
-): Promise<PublicationResult> {
-  if (
-    publication.channel !== "website"
-  ) {
-    return {
-      id: publication.id,
-      channel: publication.channel,
-      success: false,
-      message:
-        "Canal WordPress invalide.",
-    };
+async function reconcileWordPress(publication: WordPressOfficePublication & Pick<ScheduledPublication, "content">): Promise<PublicationResult> {
+  const result = (success: boolean, message: string): PublicationResult =>
+    ({ id: publication.id, channel: "website", success, blocked: !success, message });
+  if (!publication.wordpress_post_id) return result(false, "Aucun article WordPress associé ; programmation Office conservée.");
+  if (pendingWordPressChange(publication)) return result(false, "Opération WordPress à vérifier dans Office.");
+  let post = await wordpressState(publication.wordpress_post_id);
+  if (!wordpressNativeScheduling() && !publication.wordpress_schedule_state && post.status === "draft") {
+    if (deliveryLocks().website !== null) return result(false, getBlockedMessage("website"));
+    if (!publication.content?.trim()) return result(false, "Contenu WordPress vide ; programmation Office conservée.");
+    // Compatibilité avant la bascule. Seul le statut est envoyé.
+    await wordpressState(publication.wordpress_post_id, { status: "publish" }).catch(() => null);
+    post = await wordpressState(publication.wordpress_post_id);
   }
-  if (
-    !publication.wordpress_post_id
-  ) {
-    throw new Error(
-      "Aucun brouillon WordPress n’existe pour cette actualité."
-    );
-  }
-  if (!publication.content?.trim()) {
-    throw new Error(
-      "Le contenu WordPress est vide."
-    );
-  }
-  const {
-    wordpressUrl,
-    username,
-    appPassword,
-  } = getWordPressConfig();
-  const authorization =
-    Buffer.from(
-      `${username}:${appPassword}`
-    ).toString("base64");
-  const response = await fetch(
-    `${wordpressUrl}/wp-json/wp/v2/posts/${publication.wordpress_post_id}`,
-    {
-      method: "POST",
-      headers: {
-        Authorization:
-          `Basic ${authorization}`,
-        "Content-Type":
-          "application/json",
-      },
-      body: JSON.stringify({
-        title:
-          publication.title ||
-          "Actualité LBMedia",
-        content:
-          publication.content,
-        slug:
-          publication.slug ||
-          undefined,
-        excerpt:
-          publication.meta_description ||
-          undefined,
-        status: "publish",
-      }),
-      cache: "no-store",
-    }
-  );
-  const rawResponse =
-    await response.text();
-  let wordpressData: unknown = null;
-  try {
-    wordpressData = rawResponse
-      ? JSON.parse(rawResponse)
-      : null;
-  } catch {
-    wordpressData = rawResponse;
-  }
-  if (!response.ok) {
-    throw new Error(
-      `WordPress a refusé la publication (${response.status}) : ${formatExternalError(
-        wordpressData
-      )}`
-    );
-  }
-  const data =
-    wordpressData as {
-      id?: number;
-      link?: string;
-      date_gmt?: string;
-    } | null;
-  const publishedAt =
-    data?.date_gmt
-      ? new Date(
-          `${data.date_gmt}Z`
-        ).toISOString()
-      : new Date().toISOString();
-  const {
-    error: updateError,
-  } = await supabaseAdmin
-    .from("publications")
-    .update({
-      status: "published",
-      published_at:
-        publishedAt,
-      published_url:
-        data?.link ?? null,
-      updated_at:
-        new Date().toISOString(),
-    })
-    .eq("id", publication.id);
-  if (updateError) {
-    throw new Error(
-      `Publication WordPress effectuée, mais statut LBMedia Office non enregistré : ${updateError.message}`
-    );
-  }
-  const newsId =
-    await getNewsId(
-      publication.id
-    );
-  const {
-    error: newsUpdateError,
-  } = await supabaseAdmin
-    .from("news")
-    .update({
-      status: "published",
-      updated_at:
-        new Date().toISOString(),
-    })
-    .eq("id", newsId);
-  if (newsUpdateError) {
-    throw new Error(
-      `Article publié, mais statut de l’actualité non synchronisé : ${newsUpdateError.message}`
-    );
-  }
-  return {
-    id: publication.id,
-    channel: "website",
-    success: true,
-    message:
-      "Actualité publiée sur WordPress.",
-  };
+  await syncWordPressState(publication, post, publication.wordpress_schedule_state === "future");
+  return post.status === "publish"
+    ? result(true, "Publication confirmée par WordPress.")
+    : post.status === "draft" && publication.wordpress_schedule_state === "future" ? result(false, "Retour en brouillon confirmé par WordPress.")
+    : result(false, post.status === "future" ? "En attente de publication WordPress."
+      : "WordPress ne confirme pas la programmation. Vérification requise ; date Office conservée.");
 }
 async function sendBrevo(
   publication: ScheduledPublication
@@ -362,6 +224,9 @@ async function publishLinkedIn(
     data = rawResponse;
   }
   if (!response.ok) {
+    if (data && typeof data === "object" && "blocked" in data && data.blocked && "message" in data && typeof data.message === "string") {
+      return { id: publication.id, channel: "linkedin", success: false, blocked: true, message: data.message };
+    }
     if (linkedInMode() === "transactional") return {
       id: publication.id, channel: "linkedin", success: false,
       blocked: !!(data && typeof data === "object" && "blocked" in data && data.blocked),
@@ -398,24 +263,6 @@ async function publishLinkedIn(
     message:
       "Publication LinkedIn effectuée.",
   };
-}
-async function getNewsId(
-  publicationId: string
-) {
-  const {
-    data,
-    error,
-  } = await supabaseAdmin
-    .from("publications")
-    .select("news_id")
-    .eq("id", publicationId)
-    .single();
-  if (error || !data) {
-    throw new Error(
-      "Impossible de retrouver l’actualité associée."
-    );
-  }
-  return data.news_id;
 }
 async function markFailed(
   publicationId: string,
@@ -534,7 +381,7 @@ async function handleScheduler(
   const locks = deliveryLocks();
   const publications =
     (data ??
-      []) as ScheduledPublication[];
+      []) as (ScheduledPublication & WordPressOfficePublication)[];
   const results:
     PublicationResult[] = [];
   for (
@@ -546,7 +393,7 @@ async function handleScheduler(
         message: "Parcours LinkedIn suspendu ; programmation conservée." });
       continue;
     }
-    if (locks[publication.channel] !== null) {
+    if (locks[publication.channel] !== null && !(publication.channel === "website" && wordpressNativeScheduling())) {
       results.push({
         id: publication.id,
         channel:
@@ -565,7 +412,7 @@ async function handleScheduler(
         "website"
       ) {
         results.push(
-          await publishWordPress(
+          await reconcileWordPress(
             publication
           )
         );
@@ -610,7 +457,7 @@ async function handleScheduler(
         Error
           ? publicationError.message
           : "Erreur inconnue";
-      if (publication.channel !== "facebook" && (publication.channel !== "linkedin" || linkedInMode() === "legacy")) {
+      if (publication.channel !== "website" && publication.channel !== "facebook" && (publication.channel !== "linkedin" || linkedInMode() === "legacy")) {
         await markFailed(publication.id, message);
       }
       results.push({

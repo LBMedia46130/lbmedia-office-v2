@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { linkedInActor } from "@/lib/linkedin-auth";
 import { linkedInMode } from "@/lib/linkedin-workflow";
 import { publishTransactionalLinkedIn } from "@/lib/linkedin-publish";
+import { wordpressSocialBlock } from "@/lib/wordpress-social-link";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -436,6 +437,9 @@ export async function POST(
         }
       );
     }
+
+    const waiting = await wordpressSocialBlock(linkedInPublication);
+    if (waiting) return NextResponse.json({ success: false, blocked: true, message: waiting }, { status: 409 });
 
     const {
       data: connection,

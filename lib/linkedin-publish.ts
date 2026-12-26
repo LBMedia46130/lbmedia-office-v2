@@ -4,6 +4,8 @@ import { isRevision, isUuid, LinkedInPreparationError } from "@/lib/linkedin-con
 import { linkedInRpc } from "@/lib/linkedin-workflow";
 import { deliverLinkedIn } from "@/lib/linkedin-delivery";
 import type { LinkedInActor } from "@/lib/linkedin-auth";
+import { wordpressNativeScheduling } from "@/lib/wordpress-schedule";
+import { wordpressSocialBlock } from "@/lib/wordpress-social-link";
 
 type Upload = (args: { accessToken: string; organizationUrn: string; imageUrl: string; signal?: AbortSignal }) => Promise<string>;
 export async function publishTransactionalLinkedIn(request: Request, id: string, actor: LinkedInActor, upload: Upload) {
@@ -14,7 +16,7 @@ export async function publishTransactionalLinkedIn(request: Request, id: string,
     return NextResponse.json({ success: false, message: "Révision et identifiant de tentative obligatoires." }, { status: 400 });
   }
   // Contrôle avant réservation, pour les envois manuels comme programmés.
-  const source = await supabaseAdmin.from("publications").select("source_publication_id,content,hashtags,link_url,linkedin_revision")
+  const source = await supabaseAdmin.from("publications").select("news_id,source_publication_id,content,hashtags,link_url,linkedin_revision")
     .eq("id", id).eq("channel", "linkedin").maybeSingle();
   if (source.error || !source.data || (source.data.source_publication_id && source.data.linkedin_revision !== body.revision)) {
     return NextResponse.json({ success: false, blocked: true, message: "Recharge la publication avant de poursuivre." }, { status: 409 });
@@ -25,6 +27,11 @@ export async function publishTransactionalLinkedIn(request: Request, id: string,
     const valid = await checkFollowupDelivery(row.source_publication_id, row.link_url, [row.content, row.hashtags].join(" ")).catch(() => false);
     if (!valid) return NextResponse.json({ success: false, blocked: true,
       message: "Vérifie le lien public WordPress de la relance et retire toute URL du texte." }, { status: 409 });
+  }
+  if (wordpressNativeScheduling()) {
+    if (row.linkedin_revision !== body.revision) return NextResponse.json({ success: false, blocked: true, message: "Recharge la publication avant de poursuivre." }, { status: 409 });
+    const waiting = await wordpressSocialBlock(row);
+    if (waiting) return NextResponse.json({ success: false, blocked: true, message: waiting }, { status: 409 });
   }
   const signal = AbortSignal.timeout(45_000);
   const result = await deliverLinkedIn({ publicationId: id, revision: body.revision, requestId: body.request_id,

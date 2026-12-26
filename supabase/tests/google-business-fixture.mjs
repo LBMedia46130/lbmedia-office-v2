@@ -90,7 +90,7 @@ export function googleBusinessFixture() {
       if (url.origin === 'https://wordpress.example.invalid') {
         calls.push({ kind: 'wordpress', path: url.pathname });
         if (url.pathname === '/wp-json/wp/v2/posts/53') {
-          return Response.json({ id: 53, status: state.articlePublic ? 'publish' : 'future', password: state.wpPassword, link: articleUrl });
+          return Response.json({ id: 53, date_gmt: state.articleDate, status: state.articlePublic ? 'publish' : 'future', password: state.wpPassword, link: articleUrl });
         }
         assert.equal(options.headers, undefined);
         return new Response('fictif', { status: state.articlePublic ? 200 : 404 });

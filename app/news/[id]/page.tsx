@@ -14,6 +14,7 @@ import type {
 } from "@/lib/news";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { wordpressNativeScheduling } from "@/lib/wordpress-schedule";
 
 export const dynamic = "force-dynamic";
 
@@ -281,6 +282,7 @@ export default async function NewsPage({
           <DeliveryWarning reason={scheduledBlock(websitePublication, locks)} />
           <NewsEditor
             news={news}
+            nativeWordPress={wordpressNativeScheduling()}
             publications={
               publicationTargets
             }

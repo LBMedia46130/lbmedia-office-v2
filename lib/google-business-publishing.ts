@@ -5,15 +5,15 @@ import { googleBusinessPost, googleBusinessUrl, type GoogleBusinessDelivery } fr
 import {
   GoogleBusinessError, googleBusinessHttpError, googleBusinessParent, googleBusinessRequest, googleBusinessToken, googlePostsUrl,
 } from "@/lib/google-business-api";
-import { googleBusinessArticleIsPublic } from "@/lib/google-business-wordpress";
+import { googleBusinessArticleIsPublic, googleArticleMargin } from "@/lib/google-business-wordpress";
 import { parisDateTimeToUtc } from "@/lib/paris-date-time";
 
 type Action = "publish" | "schedule" | "cancel" | "refresh" | "reset";
 type RemotePost = { name?: string; state?: string; scheduledTime?: string; searchUrl?: string };
 const delayMessage = "L’échéance demandée est dépassée. Choisis une nouvelle date ou confirme une publication immédiate.";
-const waitingMessage = "En attente de l’accès public à l’article WordPress.";
+const waitingMessage = "En attente de l’accès public à l’article WordPress. Prévois un passage du planificateur Office après la mise en ligne et au moins deux minutes avant Google. Sinon, choisis une heure plus tardive.";
 const uncertainMessage = "Résultat Google incertain. Vérifie la publication sur la fiche avant toute nouvelle tentative.";
-const margin = 120_000;
+const margin = googleArticleMargin;
 const stale = 120_000;
 export const googleBusinessPublishingAllowed = () => process.env.ALLOW_GOOGLE_BUSINESS_PUBLISHING === "true";
 
@@ -163,7 +163,11 @@ async function create(row: Publication, requestedAt: string | null, fromQueue = 
     if (fromQueue) return row;
     throw new GoogleBusinessError("Choisis une échéance située au moins deux minutes dans le futur.", 400);
   }
-  const reachable = await Promise.all([...links].map(link => googleBusinessArticleIsPublic(row.news_id, link ? googleBusinessUrl(link) : null)));
+  let conflict = false;
+  const reachable = await Promise.all([...links].map(link => googleBusinessArticleIsPublic(row.news_id, link ? googleBusinessUrl(link) : null, date => {
+    if (date && requestedAt && Date.parse(requestedAt) - Date.parse(date) <= margin) conflict = true;
+  })));
+  if (conflict && !fromQueue) throw new GoogleBusinessError("Horaires incompatibles. Google exige un article accessible au moins deux minutes avant l’échéance. Décale Google après la mise en ligne et le prochain contrôle Office.", 409);
   if (reachable.includes(false)) {
     if (!requestedAt) throw new GoogleBusinessError(waitingMessage, 409);
     if (fromQueue && row.google_business_delivery?.reason === waitingMessage) return row;
@@ -208,6 +212,12 @@ export async function googleBusinessAction(row: Publication, action: Action, dat
   }
   if (action === "reset") throw new GoogleBusinessError("Seule une publication refusée peut être remise en préparation.", 409);
   if (delivery?.phase === "scheduled") {
+    if (action === "schedule") {
+      const links = [row.link_url, ...(row.content.match(/https?:\/\/[^\s<>\])]+/gi) ?? [])];
+      for (const link of links) {
+        if (link && !await googleBusinessArticleIsPublic(row.news_id, googleBusinessUrl(link))) throw new GoogleBusinessError(waitingMessage, 409);
+      }
+    }
     if (action !== "publish") return changeRemoteSchedule(row, delivery, action === "cancel" ? "cancel" : "move", requestedAt ?? undefined);
     throw new GoogleBusinessError("Annule d’abord la programmation Google confirmée avant de publier immédiatement.", 409);
   }

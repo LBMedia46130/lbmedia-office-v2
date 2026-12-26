@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { changeWordPressState, wordpressNativeScheduling, wordpressPermalink, WordPressScheduleError } from "@/lib/wordpress-schedule";
 
 type RouteContext = {
   params: Promise<{
@@ -80,12 +81,7 @@ export async function POST(
       error: publicationError,
     } = await supabaseAdmin
       .from("publications")
-      .select(`
-        id,
-        news_id,
-        channel,
-        wordpress_post_id
-      `)
+      .select("*")
       .eq("id", id)
       .maybeSingle();
 
@@ -146,6 +142,15 @@ export async function POST(
           status: 400,
         }
       );
+    }
+
+    if (wordpressNativeScheduling()) {
+      if (process.env.ALLOW_WORDPRESS_PUBLISHING !== "true") {
+        return NextResponse.json({ success: false, message: "La publication WordPress n’est pas autorisée." }, { status: 403 });
+      }
+      const post = await changeWordPressState(publication, "publish");
+      return NextResponse.json({ success: true, message: "Article publié sur WordPress.", wordpress_post_id: post.id,
+        wordpress_url: wordpressPermalink(post) });
     }
 
     const {
@@ -311,6 +316,7 @@ export async function POST(
         updatedPublication,
     });
   } catch (error) {
+    if (error instanceof WordPressScheduleError) return NextResponse.json({ success: false, message: error.message }, { status: error.status });
     return NextResponse.json(
       {
         success: false,

@@ -1,3 +1,4 @@
+import { wordpressSocialBlock } from "@/lib/wordpress-social-link";
 import type { Publication } from "@/lib/news";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
@@ -35,6 +36,9 @@ export async function publishFacebook(
       ? "Cette publication Facebook est déjà marquée comme publiée."
       : "Vérifiez le statut et validez la publication Facebook avant de poursuivre." };
   }
+
+  const waiting = await wordpressSocialBlock(publication);
+  if (waiting) return { success: false, status: 409, blocked: true, message: waiting };
 
   // Réserver avant tout appel à Meta. En cas d’interruption le scheduler
   // ne reprendra jamais automatiquement une diffusion au résultat inconnu.

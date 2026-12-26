@@ -1,6 +1,7 @@
 import "server-only";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import type { WordPressState } from "@/lib/wordpress-schedule";
 
 export type WordPressArticleLink = { url: string; kind: "public" | "planned" };
 
@@ -14,14 +15,25 @@ function parsePermalink(value: unknown, origin?: string) {
   return url.href;
 }
 
-export async function getWordPressArticleLink(newsId: string): Promise<WordPressArticleLink | null> {
+async function findWordPressPublication(newsId: string) {
   const { data: website, error } = await supabaseAdmin.from("publications")
     .select("status,wordpress_post_id,published_url").eq("news_id", newsId).eq("channel", "website").maybeSingle();
   if (error) throw new Error("Impossible de vérifier le lien WordPress de l’actualité.");
+  return website;
+}
+
+function plannedPermalink(post: WordPressState, origin: string) {
+  if (typeof post.slug !== "string" || !/^[a-z0-9%-]+$/i.test(post.slug) ||
+      typeof post.permalink_template !== "string" || !post.permalink_template.includes("%postname%")) return null;
+  return parsePermalink(post.permalink_template.replaceAll("%postname%", post.slug), origin);
+}
+
+export async function getWordPressArticleLink(newsId: string, knownPost?: WordPressState): Promise<WordPressArticleLink | null> {
+  const website = await findWordPressPublication(newsId);
   if (!website?.wordpress_post_id) return null;
 
   const base = URL.parse(process.env.WORDPRESS_URL ?? "");
-  if (website.status === "published") {
+  if (!knownPost && website.status === "published") {
     const url = parsePermalink(website.published_url, base?.origin);
     if (url) return { url, kind: "public" };
   }
@@ -33,22 +45,19 @@ export async function getWordPressArticleLink(newsId: string): Promise<WordPress
   const endpoint = new URL(`${base.pathname.replace(/\/$/, "")}/wp-json/wp/v2/posts/${website.wordpress_post_id}`, base.origin);
   endpoint.search = new URLSearchParams({ context: "edit", _fields: "id,status,link,slug,permalink_template,password" }).toString();
   try {
-    const response = await fetch(endpoint, {
+    const response = knownPost ? null : await fetch(endpoint, {
       headers: { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(6000),
     });
-    if (!response.ok) return null;
-    const post = await response.json();
+    if (response && !response.ok) return null;
+    const post = knownPost ?? await response?.json();
     if (post?.id !== website.wordpress_post_id || post.password) return null;
     if (post.status === "publish") {
       const url = parsePermalink(post.link, base.origin);
       return url ? { url, kind: "public" } : null;
     }
-    if (!["draft", "pending", "future"].includes(post.status) || typeof post.slug !== "string" ||
-        !/^[a-z0-9%-]+$/i.test(post.slug) || typeof post.permalink_template !== "string" ||
-        !post.permalink_template.includes("%postname%")) return null;
-
-    const url = parsePermalink(post.permalink_template.replaceAll("%postname%", post.slug), base.origin);
+    if (!["draft", "pending", "future"].includes(post.status)) return null;
+    const url = plannedPermalink(post, base.origin);
     return url ? { url, kind: "planned" } : null;
   } catch {
     return null;

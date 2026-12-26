@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { pendingWordPressChange, wordpressNativeScheduling } from "@/lib/wordpress-schedule";
 
 type RouteContext = {
   params: Promise<{
@@ -642,7 +643,7 @@ function injectArticleIntoElementor(
         )
       : {};
 
-  imageNode.settings.image = {
+  if (values.image) imageNode.settings.image = {
     ...currentImageObject,
     id:
       values.image?.id ?? "",
@@ -975,6 +976,10 @@ export async function POST(
       );
     }
 
+    if (wordpressNativeScheduling() && pendingWordPressChange(publication)) {
+      return NextResponse.json({ success: false, message: "Vérifie le statut WordPress avant de modifier le contenu." }, { status: 409 });
+    }
+
     let articleImageUrl:
       string | null = null;
 
@@ -1050,6 +1055,7 @@ export async function POST(
       publication.wordpress_post_id >
         0;
 
+    let reusedElementor = false;
     let sourceElementorData =
       templateElementorData;
 
@@ -1109,6 +1115,7 @@ export async function POST(
             hasExpectedContentNode &&
             hasExpectedImageNode
           ) {
+            reusedElementor = true;
             sourceElementorData =
               existingData;
 
@@ -1129,6 +1136,11 @@ export async function POST(
             templateMeta
           );
       }
+    }
+
+    if (wordpressNativeScheduling() && hasExistingWordPressPost && !reusedElementor) {
+      return NextResponse.json({ success: false,
+        message: "La structure Elementor existante n’a pas pu être vérifiée. L’article WordPress a été conservé." }, { status: 409 });
     }
 
     const articleContentHtml =
@@ -1189,8 +1201,7 @@ export async function POST(
       excerpt:
         publication.meta_description ||
         undefined,
-      status:
-        "draft",
+      ...(!hasExistingWordPressPost ? { status: "draft" } : {}),
       featured_media:
         wordpressImage?.id ||
         undefined,
