@@ -162,7 +162,7 @@ const demo = {
   email: "contact@example.invalid",
 };
 const items = original || [
-  { ...demo, email: null, activites: ["web", "radio"] },
+  { ...demo, email: null, motif: "Campagne radio pour une reprise", activites: ["web", "radio"] },
   { ...demo, departement: "46", activite: "Boutique" },
   {
     ...demo,
@@ -195,7 +195,7 @@ function work(c) {
 }
 test("Orientations Web et Radio, sans site, sans téléphone, présence inconnue et site existant", () => {
   assert.equal(orientation(context(items[0])), approaches[4]);
-  assert.equal(orientation(context(items[1])), approaches[4]);
+  assert.equal(orientation(context(items[1])), approaches[0]);
   assert.equal(orientation(context(items[2])), approaches[2]);
   assert.equal(
     orientation(context({ ...demo, activites: ["radio"] })),
@@ -534,6 +534,7 @@ test(
     user = "allowed";
     const w = items.map((d, i) => ({
       ...work(context(d)),
+      ...(i === 1 ? { instructions: "Aucun site internet indépendant n’a été identifié à ce jour." } : {}),
       confirmed: confirmed[i],
     }));
     assert.equal((await run(0, "call", { work: w[0] })).code, 502);
@@ -547,7 +548,7 @@ test(
     for (let i = 0; i < 3; i++) {
       response = emails[i];
       const result = await run(i, "email", { work: w[i] });
-      assert.equal(result.code, 200);
+      assert.equal(result.code, 200, result.message);
       assert.equal(result.result.body, emails[i].body);
       Object.assign(w[i], result.result);
       assert.equal((await run(i, "save", { work: w[i] })).code, 200);
@@ -556,12 +557,28 @@ test(
       subject: "Bonjour",
       body: "Vous n’avez pas de site internet.",
     };
-    assert.equal((await run(1, "email", { work: w[1] })).code, 502);
+    const unsupported = await run(1, "email", { work: w[1] });
+    assert.equal(unsupported.code, 422);
+    assert.match(unsupported.message, /absence de site/);
     assert.equal(
       (await run(0, "send", { confirmedRecipientEmail: "" })).code,
       400,
     );
     const send = { confirmedRecipientEmail: w[1].recipient };
+    // Même chemin de validation pour une rédaction manuelle et une génération.
+    for (const [changes, reason] of [
+      [{ instructions: "Ne pas proposer de site internet." }, /Web est exclu/],
+      [{ body: "Une campagne radio" }, /radio est exclue/],
+      [{ body: "Je vous propose un site pour 500 €." }, /prix/],
+      [{ body: "Vous ne possédez pas de site." }, /absence/],
+    ]) {
+      assert.equal((await run(1, "save", { work: { ...w[1], ...changes } })).code, 200);
+      const rejected = await run(1, "send", send);
+      assert.equal(rejected.code, 400);
+      assert.match(rejected.message, reason);
+      assert.equal(mailCalls, 0);
+    }
+    assert.equal((await run(1, "save", { work: w[1] })).code, 200);
     const second = native ? await db.connect() : null;
     hooks.first = native ? await db.connect() : null;
     try {
@@ -661,6 +678,7 @@ test(
       body: "Bonjour, avez-vous pu réfléchir à une galerie de créations ?",
     };
     const follow = (await run(1, "follow")).followUp;
+    assert.equal(follow.subject, "Re: Objet corrigé");
     const beforeFollow = await loadData(id,ops[1]);
     const dryFollow = test=>run(1,"sendFollow",{...send,...follow,test});
     assert.equal((await dryFollow(confirm(await dryFollow(prepare)))).code,200);
@@ -684,6 +702,8 @@ test(
       for(const field of ["cc","bcc","references","inReplyTo","headers"]) assert.equal(test[field],undefined);
     }
     assert.equal((await loadData(id, ops[1])).messages.length, 2);
+    assert.equal((await run(1, "track", { status: "replied" })).code, 200);
+    assert.equal((await run(1, "follow")).code, 409);
     await run(1, "track", { status: "stopped" });
     const glacier = { confirmedRecipientEmail: w[2].recipient };
     const fault = test=>run(2,"send",{...glacier,test});
@@ -855,6 +875,222 @@ test(
     );
   },
 );
+
+// Mission 19 — réponses simulées, sans appel au fournisseur ni transport SMTP.
+const books = context({ ...demo, entreprise: "l’atelier de reliure",
+  ville: "Cahors", departement: "46", activite: "Librairie ancienne, reliure et restauration de livres",
+  motif: "Déménagement récent", besoins: ["seo_local"] });
+const mix = context({ ...demo, entreprise: "Mixologie Démo", ville: "Cahors", departement: "46",
+  activite: "Mixologie événementielle", besoins: ["seo_local", "creation_site"] });
+const creationDraft = { ...work(books), orientation: approaches[0],
+  instructions: "Aucun site internet indépendant n’a été identifié à ce jour." };
+const examples = [
+  {
+    subject: "Un site internet pour l’atelier de reliure ?",
+    body: "Bonjour,\n\nQuand on confie un livre ancien à un artisan, on aimerait savoir ce qu’il est possible de préserver.\n\nJe dirige LBMedia à Saint-Céré. Je vous propose la création d’un site internet pour l’atelier de reliure. Des photos avant et après restauration illustreraient votre savoir-faire en reliure. Un lecteur pourrait aussi vous envoyer quelques photos de son ouvrage avec sa demande.\n\nJe peux vous préparer gratuitement et sans engagement une première projection visuelle de la page d’accueil, autour de l’un de vos ouvrages.\n\nL’idée vous intéresse ? Une simple réponse suffit.",
+  }, {
+    subject: "Un site web pour les devis de Mixologie Démo ?",
+    body: "Bonjour,\n\nPour un mariage ou un événement professionnel, comment aider vos clients à choisir entre une animation autour des cocktails et un atelier de mixologie ?\n\nJe dirige LBMedia à Saint-Céré et je vous propose la création d’un site internet pour Mixologie Démo. Vos clients pourraient y découvrir les formules possibles et préciser la date, le lieu et le nombre de participants dès leur demande de devis.\n\nSouhaitez-vous que je vous prépare une première maquette de la page d’accueil aux couleurs de Mixologie Démo ? Elle serait gratuite et sans engagement. Vous pouvez simplement me répondre par e-mail.",
+  },
+];
+const penelope = testLoader({ openai: class {} })("lib/dot-penelope.ts");
+const validate = (c, d, data, task = "email") =>
+  penelope.validateGenerated(c, d, task, JSON.stringify(data));
+
+test("19 A et B — choix manuel, besoin mixte et offre de création", async () => {
+  assert.equal(orientation(books), approaches[2]);
+  assert.equal(orientation(mix), approaches[0]);
+  assert.equal(orientation({ ...mix, presence: "oui" }), approaches[2]);
+  assert.equal(orientation({ ...books, presence: "non" }), approaches[0]);
+  for (const [i, c] of [books, mix].entries()) {
+    const d = i ? { ...work(c), instructions: "" } : creationDraft;
+    const example = examples[i];
+    let calls = 0;
+    const api = testLoader({ openai: class {
+      chat = { completions: { create: async options => {
+        calls++;
+        const [system, brief, data] = options.messages;
+        assert.equal(JSON.parse(brief.content).orientation, approaches[0]);
+        assert.match(system.content, /création d’un site internet/);
+        assert.match(system.content, /objet doit contenir « site internet » ou « site web »/);
+        assert.match(system.content, /nom commercial/);
+        assert.match(system.content, /gratuite et sans engagement/);
+        assert.match(system.content, /simple réponse/);
+        assert.match(system.content, i ? /mariages.*ateliers.*devis/ : /avant\/après.*photos/);
+        assert.match(system.content, /Présence de site inconnue/);
+        assert.doesNotMatch(system.content, /Ne parle ni de site|ni projection\./);
+        assert.doesNotMatch(data.content, /seo_local|conseilInterne/);
+        assert.ok(data.content.includes(c.dot.activite));
+        assert.equal(options.store, false);
+        return { choices: [{ message: { content: JSON.stringify(example) } }] };
+      } } };
+    } })("lib/dot-penelope.ts");
+    const result = await api.generate(c, d, "email");
+    assert.equal(calls, 1);
+    assert.equal(result.subject, example.subject);
+    assert.match(result.subject, /site (web|internet)/i);
+    assert.ok(result.subject.includes(c.company));
+    assert.doesNotMatch(result.subject, /gratuit|projection|maquette/i);
+    assert.equal(result.body, example.body);
+    assert.ok(result.body.split(/\s+/).length < 120);
+    assert.doesNotMatch(result.body, /radio|boutique en ligne|sur place|sans site/i);
+    assert.match(result.body, i ? /mariage.*événement professionnel.*atelier/s : /avant et après.*reliure.*photos/s);
+    assert.equal(shared.copyIssue(result.subject + " " + result.body, c.presence, d), null);
+  }
+});
+
+test("19 C à E — radio, audit de refonte, SEO, qualification et complémentarité", () => {
+  const insurance = context({ ...demo, entreprise: "Agence Démo", ville: "Lalbenque",
+    motif: "Ouverture d’une agence", activites: ["radio"], besoins: [], presence_site: "oui" });
+  const redesign = { ...books, presence: "oui", audit: { type: "redesign", priorities: ["Navigation"] } };
+  const combined = { ...mix, dot: { ...mix.dot, activites: ["web", "radio"], motif: "Opération commerciale" } };
+  for (const [c, index, line] of [
+    [insurance, 3, "Pour renforcer la notoriété de votre agence à Lalbenque, je vous propose une campagne radio locale."],
+    [redesign, 1, "Je vous propose une refonte du site pour simplifier la navigation."],
+    [books, 2, "Je vous propose de travailler votre référencement local sur Google pour les recherches de reliure à Cahors."],
+    [combined, 4, "Une campagne radio pourrait inviter les auditeurs à demander un devis sur votre site."],
+  ]) {
+    const d = { ...work(c), useAudit: !!c.audit };
+    assert.equal(d.orientation, approaches[index]);
+    const prompt = penelope.penelopeMessages(c, d, "email");
+    if (c.audit) assert.match(prompt[2].content, /Navigation/);
+    assert.match(prompt[0].content, /Ne propose ni projection/);
+    const subjects = [null, "Moderniser votre site internet ?", "Votre visibilité sur Google à Cahors",
+      "Une campagne radio pour votre agence ?", "Votre événement sur le Web et à la radio"];
+    const rules = [null, /L’objet évoque la refonte/, /L’objet précise le référencement/,
+      /Nomme la radio dans l’objet/, /deux volets Web et radio/];
+    assert.match(prompt[0].content, rules[index]);
+    const mail = { subject: subjects[index], body: "Bonjour,\n" + line };
+    assert.equal(validate(c, d, mail).subject, subjects[index]);
+    assert.equal(validate(c, d, mail).body, mail.body);
+    assert.throws(() => validate(c, d, { ...mail, body: mail.body + " Une maquette gratuite ?" }), /projection/);
+  }
+  assert.equal(orientation({ ...books, dot: { ...books.dot, besoins: [], motif: "Correction des horaires d’ouverture" } }), approaches[5]);
+  assert.equal(orientation({ ...combined, dot: { ...combined.dot, motif: "Déménagement" } }), approaches[0]);
+  assert.equal(orientation({ ...mix, presence: "oui", dot: demo }), approaches[5]);
+  assert.equal(orientation({ ...redesign, audit: null, dot: { ...demo, besoins: ["seo_local", "refonte_site"] } }), approaches[1]);
+});
+
+test("19 — objets explicites en création, objets manuels et continuité des réponses", () => {
+  for (const [c, subject, name] of [
+    [books, "Montrer les étapes d’une restauration de livre à Cahors", "Atelier du Livre Démo"],
+    [mix, "Faciliter les demandes de devis à Cahors", "Mixologie Démo"],
+  ]) {
+    const item = { ...c, company: name };
+    const mail = { ...(c === books ? examples[0] : examples[1]), subject };
+    const d = { ...creationDraft, subject, manualSubject: false };
+    const revised = validate(item, d, mail);
+    assert.equal(revised.subject, "Un site internet pour " + name + " ?");
+    assert.equal(revised.body, mail.body);
+    for (const manualSubject of [true, undefined]) {
+      const manual = shared.parseWork({ ...d, manualSubject, previous: d });
+      assert.equal(manual.manualSubject, true);
+      assert.equal(manual.previous.manualSubject, false);
+      assert.match(penelope.penelopeMessages(item, manual, "email")[0].content, /Conserve exactement l’objet/);
+      assert.equal(validate(item, manual, { ...mail, subject: "Révision" }).subject, subject);
+      assert.equal(shared.copyIssue(subject, "inconnue", manual), null);
+    }
+    const follow = { subject: "Un autre objet", body: "Bonjour,\nQuel exemple souhaitez-vous présenter ?" };
+    for (const previous of [subject, "Re: " + subject]) {
+      const reply = penelope.validateGenerated(item, d, "follow", JSON.stringify(follow), previous);
+      assert.equal(reply.subject, "Re: " + subject);
+    }
+  }
+});
+
+test("19 F — analyse, trame, révision, exceptions et suivi après intérêt", () => {
+  const d = creationDraft;
+  const mail = examples[0];
+  const short = { subject: "Votre atelier", body: "Bonjour,\nJe vous propose la création d’un site internet pour votre atelier." };
+  const without = { ...d, instructions: "Ne pas proposer la projection gratuite." };
+  assert.equal(validate(books, without, short).body, short.body);
+  assert.throws(() => validate(books, without, mail), /projection/);
+  assert.throws(() => validate(books, d, short), /projection/);
+  assert.throws(() => validate(books, d, { ...mail, body: mail.body.split("L’idée")[0] }), /répondre/);
+  assert.throws(() => validate(books, d, { ...mail, body: mail.body + " Une boutique en ligne ?" }), /boutique/);
+  assert.throws(() => validate(books, d, { ...mail, body: "Bonjour, je peux vous accompagner dans votre visibilité." }), /création/);
+  for (const phrase of ["Je peux passer vous rencontrer.", "Je peux me déplacer dans vos locaux.",
+    "Je serais ravi de venir vous présenter des pistes.", "Je vous propose un rendez-vous dans votre établissement."]) {
+    const visit = { ...short, body: short.body + " " + phrase };
+    assert.throws(() => validate(books, without, visit), /rencontre/);
+    const explicit = { ...d, instructions: without.instructions + " Propose une rencontre physique." };
+    assert.equal(validate(books, explicit, visit).body, visit.body);
+  }
+  const custom = { ...work(books), orientation: approaches[5], instructions: "Proposer un dépliant pour l’atelier." };
+  const leaflet = { subject: "Un dépliant", body: "Bonjour, je vous propose un dépliant pour votre atelier." };
+  assert.equal(validate(books, custom, leaflet).body, leaflet.body);
+  const priority = { ...work(books), instructions: "Propose plutôt la création d’un site internet." };
+  assert.equal(validate(books, priority, mail).body, mail.body);
+  assert.equal(shared.channels({ ...d, instructions: "Ne pas proposer cette projection." }).projection, false);
+  assert.equal(shared.channels({ ...d, instructions: "Aucune projection n’a été réalisée." }).projection, true);
+  const decision = { ...analysis, angle: "Proposer la création d’un site internet de reliure.",
+    services: "Projection personnalisée de la page d’accueil gratuite et sans engagement." };
+  assert.equal(validate(books, d, decision, "analysis").analysis.services, decision.services);
+  assert.throws(() => validate(books, d, analysis, "analysis"), /création/);
+  const trame = { ...call, introduction: "Bonjour, c’est Laurent de LBMedia.",
+    motif: "Je vous appelle au sujet de la création d’un site internet pour votre atelier.",
+    questions: ["Quels ouvrages montrer ?", "Quel public souhaitez-vous toucher ?"],
+    proposition: decision.services };
+  assert.match(validate(books, d, trame, "call").call, /sans engagement/);
+  const restored = shared.parseWork(JSON.parse(JSON.stringify({ ...d, ...short, previous: work(books) })));
+  assert.equal(restored.orientation, approaches[0]);
+  assert.equal(restored.previous.orientation, approaches[2]);
+  const prompt = penelope.penelopeMessages(books, restored, "email");
+  assert.ok(prompt[2].content.includes(short.subject));
+  assert.match(prompt[0].content, /anciennes propositions incompatibles/);
+  assert.equal(validate(books, restored, mail).body, mail.body);
+  const interested = { ...d, instructions: "Le prospect souhaite la projection. Préciser le contenu." };
+  const follow = penelope.penelopeMessages(books, interested, "follow", { subject: mail.subject, email_content: mail.body });
+  assert.match(follow[0].content, /sans redemander l’accord/);
+  assert.ok(follow[2].content.includes(mail.subject));
+  const next = { subject: "Les ouvrages à mettre en avant", body: "Bonjour,\nQuel ouvrage aimeriez-vous mettre en valeur sur la page d’accueil ?" };
+  assert.equal(validate(books, interested, next, "follow").body, next.body);
+});
+
+test("19 — constats et exclusions du Web, de la boutique et de la radio", () => {
+  for (const instructions of [
+    "Aucun site internet identifié.",
+    "Aucun site internet indépendant n’a été identifié à ce jour.",
+    "Le prospect ne possède pas de site internet.",
+    "Entreprise sans site internet.",
+    "Le prospect ne propose pas de site internet à ses clients.",
+    "Présence web non confirmée.",
+    "Ne pas affirmer que le prospect ne possède pas de site internet.",
+    "Ne pas proposer de boutique en ligne, privilégier un site vitrine.",
+  ]) {
+    const d = { ...creationDraft, instructions };
+    assert.ok(shared.channels(d).web, instructions);
+    assert.ok(shared.channels(d).projection, instructions);
+    assert.equal(validate(books, d, examples[0]).body, examples[0].body);
+    assert.equal(shared.copyIssue(examples[0].body, "inconnue", d), null);
+  }
+  for (const instructions of ["Ne pas proposer de site internet.", "Exclure toute prestation web.",
+    "Uniquement une campagne radio.", "Ne pas évoquer la création d'un site internet."]) {
+    const d = { ...creationDraft, instructions };
+    assert.equal(shared.channels(d).web, false, instructions);
+    assert.match(shared.copyIssue(examples[0].body, "inconnue", d), /Web est exclu/);
+  }
+  for (const instructions of ["Aucune campagne radio identifiée.", "Entreprise sans publicité radio.",
+    "Le prospect ne fait pas de radio.", "Ne pas affirmer que la radio est inutile."]) {
+    const d = { ...creationDraft, orientation: approaches[4], instructions };
+    assert.ok(shared.channels(d).radio, instructions);
+  }
+  assert.equal(shared.channels({ ...work(books), orientation: approaches[5], instructions: "Aucune campagne radio identifiée." }).radio, false);
+  assert.match(shared.copyIssue("Une boutique en ligne", "inconnue",
+    { ...creationDraft, instructions: "Ne pas proposer de boutique en ligne, privilégier un site vitrine." }), /vente en ligne/);
+});
+
+test("19 — gratuité de la projection, prix, promesses et affirmations non vérifiées", () => {
+  for (const phrase of ["gratuitement", "sans engagement", "projection gratuite", "première projection visuelle", "première maquette gratuite"])
+    assert.equal(shared.copyIssue(phrase, "inconnue", creationDraft), null, phrase);
+  for (const [phrase, reason] of [
+    ["La création de votre site internet est gratuite.", /gratuité/], ["Pour 500 €", /prix/], ["Une remise de 20 %", /prix/], ["Un site internet gratuit", /gratuité/],
+    ["Je peux créer gratuitement votre site internet.", /gratuité/], ["La projection est jointe.", /intention/],
+    ["J’ai déjà réalisé la maquette.", /intention/], ["Projection sous 24 h", /intention/],
+    ["Aucun site internet identifié.", /absence/], ["Votre déménagement", /pas confirmé/],
+    ["J’ai consulté votre site.", /source/], ["Campagne radio", /radio est exclue/],
+  ]) assert.match(shared.copyIssue(phrase, "inconnue", creationDraft), reason, phrase);
+});
 test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent", () => {
   const shop = {
     ...demo,
@@ -863,7 +1099,7 @@ test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent",
     motif: "Ouverture prochaine",
   };
   const c = context(shop);
-  assert.equal(orientation(c), approaches[4]);
+  assert.equal(orientation(c), approaches[0]);
   assert.deepEqual(shop.activites, ["web"]);
   for (const name of [
     "restaurant",
@@ -876,7 +1112,7 @@ test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent",
   ]) {
     assert.equal(
       orientation(context({ ...shop, activite: name })),
-      approaches[4],
+      approaches[0],
     );
   }
   assert.equal(
@@ -896,11 +1132,11 @@ test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent",
       ...c,
       presence: "oui",
       audit: { strong: true },
-      dot: { ...shop, besoins: [] },
+      dot: { ...shop, activites: ["web", "radio"], besoins: [] },
     }),
     approaches[3],
   );
-  const w = work(c);
+  const w = { ...work(c), orientation: approaches[4] };
   for (const instructions of [
     "Ne parle pas de la radio.",
     "Ne pas évoquer la radio.",
@@ -936,7 +1172,7 @@ test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent",
   assert.ok(
     validateGenerated(
       c,
-      { ...w, confirmed: ["opening"], greeting: "Madame Dupont" },
+      { ...work(c), confirmed: ["opening"], greeting: "Madame Dupont" },
       "email",
       JSON.stringify(emails[1]),
     ).body.startsWith("Bonjour Madame Dupont,"),
@@ -973,9 +1209,9 @@ test("Lot, artisanat, événement, clientèle, secteur et autonomie de Laurent",
   assert.throws(() =>
     validateGenerated(
       c,
-      { ...w, instructions: "Sans radio" },
+      { ...w, confirmed: ["opening"], instructions: "Sans radio" },
       "email",
-      JSON.stringify(emails[1]),
+      JSON.stringify({ ...emails[1], body: emails[1].body + " Campagne radio." }),
     ),
   );
   assert.throws(() =>
@@ -1022,7 +1258,7 @@ test(
       assert.ok(d.analysis.verification);
       assert.throws(
         () => validateGenerated(c, d, b.task, b.raw),
-        /unconfirmed/,
+        /pas confirmé/,
       );
       const input = penelopeMessages(c, d, b.task);
       assert.ok(!input.at(-1).content.includes(c.dot.motif));

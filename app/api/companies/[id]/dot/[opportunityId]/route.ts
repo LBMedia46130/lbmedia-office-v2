@@ -1,19 +1,17 @@
 import { commercialTest, refused } from "@/lib/commercial-test-email";
 import { reservedRecipient } from "@/lib/test-address";
 import { composeCommercialEmail, SIGNATURE_LOGO_CID, SIGNATURE_LOGO_FILE } from "@/lib/email-signature";
-import { consistentFacts } from "@/lib/dot-facts";
 import { officeUser } from "@/lib/office-sales-user";
 import { allowedToSend, stopWarning } from "@/lib/prospection-permission";
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { randomUUID } from "node:crypto";
 import { dotContext } from "@/lib/dot-context";
-import { generate, type Task } from "@/lib/dot-penelope";
+import { CommercialError, generate, type Task } from "@/lib/dot-penelope";
 import {
   field,
   parseWork,
-  publicCopyAllowed,
-  followsBrief,
+  copyIssue,
 } from "@/lib/dot-prospection";
 import { openAIModels, unavailableOpenAIModel } from "@/lib/openai-models";
 import {
@@ -179,10 +177,8 @@ export async function POST(request: Request, { params }: Params) {
         });
       return Response.json({ success: true, result });
     } catch (e) {
-      return e instanceof Error && e.message === "unconfirmed"
-        ? failure(
-            "Un fait non confirmé a été écarté. Vérifiez vos confirmations ou demandez une autre formulation.",
-          )
+      return e instanceof CommercialError
+        ? failure(e.message + " Le brouillon reste intact.", 422)
         : (unavailableOpenAIModel(
             e,
             follow ? openAIModels.followUp : openAIModels.editorial,
@@ -229,19 +225,17 @@ export async function POST(request: Request, { params }: Params) {
   let subject, email;
   try {
     subject = field(follow ? body.subject : row.subject, 240, true);
-    email = field(follow ? body.emailContent : row.email_content, 10000, true);
-    if (
-      /[\r\n]/.test(subject) ||
-      !publicCopyAllowed(subject + " " + email, context.presence) ||
-      !consistentFacts(subject + " " + email, work) ||
-      !followsBrief(subject + " " + email, work)
-    )
-      throw Error();
   } catch {
-    return failure(
-      "Vérifiez l’objet et le message. Respectez les canaux choisis et retirez les sources, les prix et les affirmations non vérifiées.",
-    );
+    return failure("L’objet doit contenir de 1 à 240 caractères.");
   }
+  if (/[\r\n]/.test(subject)) return failure("L’objet doit tenir sur une seule ligne.");
+  try {
+    email = field(follow ? body.emailContent : row.email_content, 10000, true);
+  } catch {
+    return failure("Le message doit contenir de 1 à 10 000 caractères.");
+  }
+  const issue = copyIssue(subject + " " + email, context.presence, work);
+  if (issue) return failure(issue);
   const original = email;
   const { body: composedBody, html, text } = composeCommercialEmail(original, "smtp");
   email = composedBody;

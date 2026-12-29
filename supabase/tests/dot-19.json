@@ -1,0 +1,78 @@
+{
+  "source": "Dot",
+  "version": "1.1",
+  "opportunites": [
+    {
+      "entreprise": "Restaurant Démo",
+      "ville": "Souillac",
+      "activites": [
+        "web",
+        "radio"
+      ],
+      "activite": "Restaurant",
+      "besoins": [
+        "creation_site"
+      ],
+      "motif": "Campagne radio pour une reprise",
+      "presence_site": "inconnue",
+      "telephone": "0500000001",
+      "sources": [
+        {
+          "titre": "Source simulée 1",
+          "url": "https://example.org/demo-0"
+        }
+      ]
+    },
+    {
+      "entreprise": "Atelier Démo",
+      "ville": "Gramat",
+      "activites": [
+        "web"
+      ],
+      "activite": "Atelier-boutique",
+      "besoins": [
+        "creation_site",
+        "seo_local"
+      ],
+      "departement": "46",
+      "motif": "Ouverture",
+      "presence_site": "inconnue",
+      "email": "atelier@example.invalid",
+      "responsable": {
+        "prenom": "Demo1",
+        "nom": "Fictif1"
+      },
+      "sources": [
+        {
+          "titre": "Source simulée 2",
+          "url": "https://example.org/demo-1"
+        }
+      ]
+    },
+    {
+      "entreprise": "Glacier Démo",
+      "ville": "Rodez",
+      "activites": [
+        "web"
+      ],
+      "activite": "Glacier",
+      "besoins": [
+        "seo_local"
+      ],
+      "motif": "Déménagement et ouverture du salon de thé",
+      "presence_site": "oui",
+      "site_internet": "https://example.org",
+      "email": "glacier@example.invalid",
+      "responsable": {
+        "prenom": "Demo2",
+        "nom": "Fictif2"
+      },
+      "sources": [
+        {
+          "titre": "Source simulée 3",
+          "url": "https://example.org/demo-2"
+        }
+      ]
+    }
+  ]
+}

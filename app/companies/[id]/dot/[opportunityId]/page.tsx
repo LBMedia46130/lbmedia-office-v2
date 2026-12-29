@@ -7,7 +7,7 @@ import AuditProspectionFollowUp from "@/components/companies/AuditProspectionFol
 import DotProspection from "@/components/companies/DotProspection";
 import DotDetails from "@/components/companies/DotDetails";
 import { dotContext } from "@/lib/dot-context";
-import { orientation, recommendation } from "@/lib/dot-prospection";
+import { recommendation } from "@/lib/dot-prospection";
 
 export const dynamic = "force-dynamic";
 function date(value: string) {
@@ -30,10 +30,11 @@ export default async function Page({
   const url = "/api/companies/" + id + "/dot/" + opportunityId;
   const follow = messages.filter((m) => m.message_type === "follow_up");
   const panel = "rounded-3xl bg-white p-6 shadow-sm space-y-4";
+  const suggestion = recommendation(c);
   const work = row?.dot_work ?? {
     recipient: c.addresses.length === 1 ? c.addresses[0] : "",
     instructions: "",
-    orientation: orientation(c),
+    orientation: suggestion.approach,
     body: "",
     subject: "",
     analysis: null,
@@ -123,9 +124,9 @@ export default async function Page({
                 "À préciser"}
             </p>
             <div className="rounded-xl bg-blue-50 p-3">
-              <strong>Suggestion de Pénélope</strong>
-              <p>{recommendation(c).approach}</p>
-              <p>{recommendation(c).why}</p>
+              <strong>Suggestion automatique de Pénélope</strong>
+              <p>{suggestion.approach}</p>
+              <p>{suggestion.why}</p>
             </div>
             <DotDetails item={d} />
             <div className="border-t border-slate-200 pt-3">

@@ -86,6 +86,7 @@ export async function dotContext(companyId: string, id: string) {
         a.company_id === companyId && domain(a.website_url) === domain(site),
     );
   const a = match ? await getWebsiteAuditById(match.id) : null;
+  const diagnosis = a ? getWebsiteAuditCommercialDiagnosis(a).recommendation : null;
   const row = record.data as RecordDot | null;
   const messages = row ? await getAuditProspectionMessages(row.id) : [];
   const context: CommercialContext = {
@@ -106,7 +107,7 @@ export async function dotContext(companyId: string, id: string) {
           ? "non"
           : "inconnue",
     audit:
-      a &&
+      a && diagnosis &&
       a.company_id === companyId &&
       site &&
       domain(a.website_url) === domain(site)
@@ -119,8 +120,8 @@ export async function dotContext(companyId: string, id: string) {
               a.seo_score >= 75,
             summary: a.summary.slice(0, 900),
             priorities: a.priorities.slice(0, 3),
-            recommendation:
-              getWebsiteAuditCommercialDiagnosis(a).recommendation.label,
+            recommendation: diagnosis.label,
+            type: diagnosis.type,
           }
         : null,
     dot,

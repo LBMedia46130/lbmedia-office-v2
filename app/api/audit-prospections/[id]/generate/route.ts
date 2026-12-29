@@ -718,6 +718,7 @@ export async function POST(
           company_id,
           website_audit_id,
           proposal_type,
+          subject,
           recipient_email,
           recipient_name,
           after_image_url,
@@ -1210,18 +1211,9 @@ Ne propose pas non plus d'envoyer ultérieurement une maquette ou une projection
 ==================================================
 OBJET
 ==================================================
-Objet court, humain et peu commercial.
-Quelques exemples :
-"Quelques pistes pour le site de ${company.name}"
-"Une idée pour le site de ${company.name}"
-"À propos du site de ${company.name}"
-"Une piste pour ${company.name}"
-Évite :
-"Audit de votre site"
-"Proposition commerciale"
-"Optimisation SEO"
-"Refonte de votre site"
-"Création de votre nouveau site"
+L’objet annonce la prestation retenue dans le message, en termes simples et personnalisés.
+Selon l’angle choisi, nomme l’amélioration concrète du site ou de son référencement, la refonte ou modernisation du site, ou un nouveau site internet.
+Évite les accroches vagues comme « Quelques pistes » et toute mention de l’audit interne.
 ==================================================
 CONCLUSION
 ==================================================
@@ -1306,7 +1298,9 @@ Retourne UNIQUEMENT :
       sales_angle:
         generated.salesAngle,
       subject:
-        generated.subject,
+        !proposalTypeChanged && prospection.subject?.trim()
+          ? prospection.subject
+          : generated.subject,
       email_content:
         generated.emailContent,
       ...(!prospection.sent_at && !prospection.replied_at && ["draft","ready"].includes(prospection.status)

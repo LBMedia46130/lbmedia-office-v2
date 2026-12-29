@@ -1,4 +1,5 @@
-import { confirmations, type Fact } from "@/lib/dot-facts";
+import { consistentFacts, confirmations, type Fact } from "@/lib/dot-facts";
+import type { CommercialRecommendationType } from "@/lib/website-audits";
 import type { Dot } from "@/lib/dot";
 
 export const approaches = [
@@ -25,13 +26,14 @@ export type CommercialContext = {
     id: string;
     date: string;
     strong?: boolean;
+    type?: CommercialRecommendationType;
     summary: string;
     priorities: string[];
     recommendation: string;
   } | null;
   dot: Dot;
 };
-function plain(s: string) {
+export function plain(s: string) {
   return s
     .toLowerCase()
     .normalize("NFD")
@@ -42,117 +44,113 @@ function plain(s: string) {
 }
 export function recommendation(c: CommercialContext) {
   const d = c.dot;
-  const local =
-    (d.departement?.trim() || (d.code_postal || c.postalCode)?.slice(0, 2)) ===
-    "46";
-  const trade = plain(
-    [d.activite, c.sector, c.audience].filter(Boolean).join(" "),
-  );
-  const signal = plain(d.motif || "");
-  const event =
-    /ouvert|ouv[ri]|reprise|repris|proprietaire|enseigne|demenag|agrandi|inaugur|anniversaire|promo|lancement|nouvelle activite|saisonn|installat|lance/.test(
-      signal,
-    );
-  const retail =
-    /restaur|brasserie|boulanger|patissi|epicerie|glacier|boucher|cafe|\bbar\b|boutique|commerce|magasin|aliment|coiff|beaute|estheti|concession|maison|ameublement|loisir|grand public|particulier|fleuriste|hotel|camping|salon|traiteur|vente au detail|clientele locale|proximite/.test(
-      trade,
-    );
-  const b2b =
-    /industrie|industriel|b2b|interentreprise|grossiste|professionnels exclusivement|uniquement aux professionnels/.test(
-      trade,
-    );
-  const regulated =
-    /liberal|avocat|medecin|dentiste|infirmi|kinesither|architecte|notaire|expert.comptable|pharmac|psychologue|sante/.test(
-      trade,
-    );
-  const web =
-    c.presence === "non"
-      ? 0
-      : d.besoins?.includes("seo_local")
-        ? 2
-        : d.besoins?.includes("creation_site") && c.presence !== "oui"
-          ? 0
-          : c.presence === "oui" && d.besoins?.includes("refonte_site")
-            ? 1
-            : 2;
+  const trade = plain([d.activite, c.sector, c.audience].filter(Boolean).join(" "));
+  const needs = d.besoins ?? [];
   const pick = (n: number, why: string) => ({ approach: approaches[n], why });
-  if (regulated)
-    return pick(
-      2,
-      "Visibilité locale à étudier en vérifiant les règles de communication de la profession.",
-    );
-  if (b2b)
-    return pick(
-      web,
-      "Clientèle professionnelle, privilégier la présentation du savoir-faire en ligne.",
-    );
-  const explicit = d.activites.includes("radio");
-  if (explicit && !d.activites.includes("web"))
-    return pick(3, "Dot signale un potentiel radio spécifique.");
-  if (explicit || (local && retail)) {
-    if (
-      c.presence === "oui" &&
-      c.audit &&
-      c.audit.strong &&
-      event &&
-      !d.besoins?.some((x) =>
-        ["creation_site", "refonte_site", "seo_local"].includes(x),
-      )
-    )
-      return pick(
-        3,
-        "Le dernier diagnostic est favorable. Vérifier sa validité avant de privilégier la radio pour cet événement.",
-      );
-    return pick(
-      4,
-      local && retail
-        ? event
-          ? "Une actualité locale peut être relayée à la radio en complément du Web."
-          : "Pour une clientèle de proximité dans le Lot, envisager aussi la radio."
-        : "Potentiel Web et Radio indiqué par Dot.",
-    );
+  if (/liberal|avocat|medecin|dentiste|infirmi|kinesither|architecte|notaire|expert.comptable|pharmac|psychologue|sante/.test(trade))
+    return pick(2, "Vérifier les règles de communication de la profession avant toute action de visibilité locale.");
+
+  const web = d.activites.includes("web");
+  const radio = d.activites.includes("radio");
+  const professional = /industrie|industriel|b2b|interentreprise|grossiste|professionnels exclusivement|uniquement aux professionnels/.test(trade);
+  // Hors Lot, comme dans le Lot, ne retenir la radio que sur signal explicite.
+  const signal = plain([d.motif, ...needs].join(" ").replaceAll("_", " "));
+  const campaign = /\b(?:ouverture|reprise|inauguration|lancement|anniversaire|promotion|operation commerciale|evenement|notoriete|campagne radio|publicite radio|spot radio)\b/.test(
+    signal.replace(/horaires d ouverture|(?:aucune?|sans|pas de) (?:campagne radio|evenement|promotion|ouverture|reprise)/g, ""),
+  );
+  if (!web)
+    return radio && !professional
+      ? pick(3, "Dot cible uniquement la radio. Vérifier la clientèle et la couverture locale.")
+      : pick(5, "Vérifier la cible professionnelle et le canal adapté avant de proposer une campagne.");
+
+  const existing = c.presence === "oui";
+  const redesign = existing && (needs.includes("refonte_site") ||
+    c.audit?.type === "redesign" || c.audit?.type === "new_website");
+  const creation = !existing && (c.presence === "non" || needs.includes("creation_site") ||
+    /(?:^|[.;:] )(?:projet|besoin|demande) de creation (?:d un |de )?site\b/.test(signal));
+  const seo = needs.includes("seo_local");
+  if (radio && campaign && !professional) {
+    if (creation || redesign || seo)
+      return pick(4, "Associer la campagne radio signalée à " +
+        (creation ? "la création du site." : redesign ? "la modernisation du site." : "la visibilité locale recherchée."));
+    return pick(3, c.audit?.strong
+      ? "Diagnostic favorable à revérifier. La radio peut soutenir la campagne locale."
+      : "Une campagne radio est signalée. Vérifier la couverture avant de la proposer.");
   }
-  return pick(web, "Priorité à une présence numérique adaptée à l’activité.");
+  if (creation)
+    return pick(0, c.presence === "non"
+      ? "Absence de site confirmée. Présenter l’activité et faciliter les demandes."
+      : "Besoin de création signalé. Vérifier la présence d’un site.");
+  if (redesign)
+    return pick(1, "Site identifié. Vérifier les priorités de modernisation signalées.");
+  if (seo)
+    return pick(2, "Référencement local signalé. Vérifier si le besoin dépasse une mise à jour des coordonnées.");
+  return pick(5, existing
+    ? "Site identifié. Préciser le besoin avant de proposer une intervention."
+    : "Préciser le besoin et vérifier la présence d’un site.");
 }
 export function orientation(c: CommercialContext): Approach {
   return recommendation(c).approach;
 }
 
+// Une exclusion vise l’objet d’une consigne, jamais un fait comme « aucun site identifié ».
+function excludes(text: string, target: string) {
+  const verbs = "proposer|evoquer|mentionner|parler|offrir|inclure|ajouter|presenter|suggerer|faire|mettre en avant";
+  const imperative = "propose[rz]?|evoque[rz]?|mentionne[rz]?|parle[rz]?|offre[z]?|inclu[sez]+|ajoute[rz]?|presente[rz]?|suggere[rz]?";
+  const remove = "evit(?:e|er|ez)|exclu(?:re|s|ez)|retir(?:e|er|ez)|supprim(?:e|er|ez)";
+  const order = String.raw`(?:\b(?:pas|jamais|plus) (?:${verbs})|(?:^|[.,;:!] *)(?:ne |n )?(?:${imperative}) (?:pas|jamais|plus)|\b(?:${remove}))`;
+  const article = String.raw`(?:(?:de|d|du|un|une|le|la|l|les|des|ce|cet|cette|toute?|aucune?|premiere?|nouveau|nouvelle|votre|notre) )*`;
+  const object = article + "(?:" + target + ")\\b";
+  return new RegExp(String.raw`${order} ${object}`).test(text) ||
+    new RegExp(String.raw`(?:^|[.,;:!] *)(?:sans|pas de|aucune?) ${object}(?: gratuite?| gratuitement| visuelle?)?(?:[.,;:!]|$)`).test(text);
+}
+
+// Ne changer la prestation que sur une demande directe, sans réinterpréter un récit.
+function explicitApproach(text: string, selected: Approach) {
+  const request = text.match(/(?:^|[.!?;:] )(?:propos(?:e|er|ez)|privilegi(?:e|er|ez)|mets en avant) (?:plutot |uniquement )?(?:(?:le|la|une?|du|de|d|l) )*(creation (?:d un |de )?site|refonte|modernisation|referencement|seo|campagne radio)\b/);
+  if (!request || (selected === approaches[4] && !/uniquement|plutot/.test(request[0])))
+    return selected;
+  if (request[1].startsWith("creation")) return approaches[0];
+  if (/refonte|modernisation/.test(request[1])) return approaches[1];
+  if (request[1] === "campagne radio") return approaches[3];
+  return approaches[2];
+}
+
 export function channels(d: Draft) {
-  const text = plain(d.instructions);
-  const onlyRadio =
-    /uniquement (?:une campagne (?:publicitaire )?|la |de la )?radio|radio (?:seule|uniquement|exclusivement)|seulement (?:la |une campagne )?radio/.test(
-      text,
-    );
-  const noRadio =
-    /(?:sans|pas|aucun[e]?|evite[rz]?|exclu\w*|retire\w*|supprime\w*) (?:\w+ ){0,5}radio|(?:uniquement|seulement) (?:le )?web|web (?:seul|uniquement)/.test(
-      text,
-    );
-  const noWeb =
-    /(?:sans|pas|aucun[e]?|evite[rz]?|exclu\w*|retire\w*|supprime\w*) (?:\w+ ){0,4}(?:site|web|numerique|digital)\b/.test(
-      text,
-    );
-  const radio =
-    !noRadio &&
-    (onlyRadio ||
-      d.orientation === approaches[3] ||
-      d.orientation === approaches[4] ||
-      (d.orientation === approaches[5] && /\bradio/.test(text)));
-  return {
-    radio,
-    web: !onlyRadio && !noWeb && d.orientation !== approaches[3],
-  };
+  const text = plain(d.instructions.replace(/\n/g, ";"));
+  const approach = explicitApproach(text, d.orientation);
+  const onlyRadio = /\b(?:uniquement|seulement|exclusivement) (?:une campagne (?:publicitaire )?|la |de la )?radio\b|\bradio (?:seule|uniquement|exclusivement)\b/.test(text);
+  const onlyWeb = /\b(?:uniquement|seulement|exclusivement) (?:le )?web\b|\bweb (?:seul|uniquement|exclusivement)\b/.test(text);
+  const noRadio = excludes(text, "(?:(?:campagne|prestation|communication|publicite|spot) (?:publicitaire )?)?radio");
+  const noWeb = excludes(text, "(?:(?:prestation|communication|offre|service) )?(?:web|numerique|digital)|(?:creation (?:d un |de )?)?site(?: internet| web)?(?! marchand)");
+  const radio = !onlyWeb && !noRadio && (onlyRadio ||
+    approach === approaches[3] || approach === approaches[4] ||
+    (approach === approaches[5] && /\b(?:inclure|ajouter|proposer|mentionner|associer|avec) (?:la |une campagne )?radio\b/.test(text)));
+  const web = !onlyRadio && !noWeb && (onlyWeb || approach !== approaches[3]);
+  const projection = web && approach === approaches[0] &&
+    !excludes(text, "(?:offre (?:de |d une )?)?(?:projection|maquette|proposition graphique)");
+  return { web, radio, projection, approach };
+}
+
+export function briefIssue(s: string, d: Draft) {
+  const { web, radio, projection } = channels(d);
+  if (!radio && /\b(?:radio\w*|ondes|spot[s]? publicitaire[s]?)\b/.test(s))
+    return "La radio est exclue par l’approche ou les instructions. Retirez la mention radio ou modifiez le choix.";
+  if (!web && /\b(?:site|web|internet|numerique|digital|seo|referencement|google|en ligne|reseaux sociaux)\b/.test(s))
+    return "Le Web est exclu par l’approche ou les instructions. Retirez la mention Web ou modifiez le choix.";
+  if (/\b(?:boutique en ligne|e-commerce|site marchand)\b/.test(s) &&
+      excludes(plain(d.instructions), "boutique en ligne|e-commerce|site marchand"))
+    return "La vente en ligne est exclue par vos instructions.";
+  if (/(?:refonte|modernis)/.test(s) && excludes(plain(d.instructions), "refonte|modernisation"))
+    return "La refonte est exclue par vos instructions.";
+  if (/\b(?:seo|referencement)\b/.test(s) && excludes(plain(d.instructions), "referencement|seo"))
+    return "Le référencement est exclu par vos instructions.";
+  if (!projection && /\b(?:projection|maquette|proposition graphique)\b/.test(s))
+    return "La projection graphique ne fait pas partie de cette approche ou a été écartée dans vos instructions.";
+  return null;
 }
 export function followsBrief(text: string, d: Draft) {
-  const { web, radio } = channels(d),
-    s = plain(text);
-  return (
-    (radio || !/\b(?:radio\w*|ondes|spot[s]? publicitaire[s]?)\b/.test(s)) &&
-    (web ||
-      !/\b(?:site|web|internet|numerique|digital|seo|referencement|google|en ligne|reseaux sociaux)\b/.test(
-        s,
-      ))
-  );
+  return !briefIssue(plain(text), d);
 }
 export const sections = {
   synthese: "Synthèse",
@@ -174,6 +172,7 @@ export type Draft = {
   instructions: string;
   recipient: string;
   subject: string;
+  manualSubject?: boolean;
   body: string;
   call: string;
   analysis: Analysis | null;
@@ -217,6 +216,7 @@ export function draft(v: unknown): Draft {
     confirmed: confirmations(d.confirmed),
     recipient,
     subject,
+    manualSubject: !!subject && d.manualSubject !== false,
     body: field(d.body, 10000),
     instructions: field(d.instructions, 2000),
     call: field(d.call, 5000),
@@ -228,27 +228,36 @@ export function parseWork(v: unknown): Work {
   const previous = (v as Work)?.previous;
   return { ...draft(v), previous: previous ? draft(previous) : null };
 }
-export function publicCopyAllowed(
-  text: string,
-  site: CommercialContext["presence"],
-) {
+function publicIssue(s: string, site: CommercialContext["presence"]) {
+  if (/€|\beuros?\b|\b(?:remise|reduction)\b|budget (disponible|estime)|\b\d+ ?(?:eur\b|%)|(?:tarif|prix|forfait) (?:de |a )?\d/.test(s))
+    return "Retirez les prix, remises ou estimations de budget du message.";
+  if (/\b(?:presse|mairie|dot|veille|ia|chatgpt|openai)\b|la depeche|centre presse|penelope|intelligence artificielle|instructions? internes?|(?:lu|vu|repere|decouvert|appris|remarque) (?:\w+ ){0,6}(?:publication|article|annonce|facebook|instagram|linkedin|journal|fiche|google)|(?:consult|parcour)\w* (?:\w+ ){0,5}(?:fiche|page|profil|google|site)|(?:avons|ai) identifie votre|selon (?:la|le|votre)/.test(s))
+    return "Retirez la référence à une source, une recherche ou un outil interne.";
+  if (/(?:j ai|je suis) (?:deja )?(?:venu|passe|visite|rencontre)|comme convenu/.test(s))
+    return "Retirez la mention d’une visite ou d’un accord antérieur non vérifié.";
+  if (/(?:10|dix) minutes/.test(s))
+    return "Proposez un échange sans durée imposée.";
+  if (/numero.{0,30}(?:ne fonctionne plus|n est plus valable|hors service|inactif)|ancien numero.{0,50}(inactif|plus|marche pas|service|obsolete)/.test(s))
+    return "Ne présentez pas un numéro de téléphone comme inactif.";
+  if (/(?:garanti|assure).{0,14}resultat/.test(s))
+    return "Retirez la promesse de résultat.";
+  if (site !== "non" && /(sans |aucun |pas (encore )?(de |un |d un |votre )?|absence (de |d un )?|manque (de |d un )?|ni |depourvu.{0,6} |n avez (toujours )?pas (de |encore de )?)(propre )?site\b|site.{0,28}(inexistant|absent|n existe pas)|premier site\b|(?:pas pu|pas) (?:identifier|trouver|repere|identifie|trouve) (?:de |votre )?site\b/.test(s))
+    return "L’absence de site n’est pas confirmée. Proposez votre prestation sans affirmer qu’il n’y a pas de site.";
+  if (/\bsite(?: internet| web)?(?: complet)? (?:est |sera |serait |entierement )?(?:gratuit|offert)\b|(?:creer|realiser|developper|concevoir|offrir) gratuitement (?:un |le |votre )?(?:futur )?site\b|(?:creation|realisation|conception) (?:gratuite (?:de|d un|du) (?:votre )?site|(?:de|d un|du) (?:votre )?site(?: internet| web)? (?:est |sera |serait )?(?:gratuite|offerte))\b|(?:creer|realiser|developper|concevoir) (?:un |le |votre )?site(?: internet| web)? gratuitement\b/.test(s))
+    return "Seule la projection visuelle peut être offerte. Retirez la gratuité du site complet.";
+  if (/\b(?:projection|maquette|proposition graphique)\b/.test(s) &&
+      /(?:ci[- ]joint|piece jointe|en annexe|voici (?:le lien|la maquette|la projection)|https?:|(?:j ai|deja) (?:deja )?(?:prepare|realise|cree|concu)|(?:maquette|projection) (?:est )?(?:jointe|prete|disponible)|(?:sous|dans|en) \d+ (?:h|jours?)|(?:des |pour )?demain|revisions illimitees|a condition de signer|sous reserve de (?:signature|commande)|rendez-vous (?:obligatoire|indispensable))/.test(s))
+    return "Proposez une intention graphique à venir, sans annoncer de pièce jointe, lien, délai ou engagement.";
+  return null;
+}
+
+export function publicCopyAllowed(text: string, site: CommercialContext["presence"]) {
+  return !publicIssue(plain(text), site);
+}
+
+export function copyIssue(text: string, site: CommercialContext["presence"], d: Draft) {
+  if (!consistentFacts(text, d))
+    return "Un fait n’est pas confirmé. Vérifiez les faits cochés ou retirez l’événement du message.";
   const s = plain(text);
-  if (
-    /(?:\bpresse\b|\bmairie\b|la depeche|centre presse|(?:lu|vu|repere|decouvert|appris|remarque) (?:\w+ ){0,6}(?:publication|article|annonce|facebook|instagram|linkedin|journal|fiche|google)|(?:consult|parcour)\w* (?:\w+ ){0,5}(?:fiche|page|profil|google|site)|(?:avons|ai) identifie votre|selon (?:la|le|votre)|(?:j ai|je suis) (?:deja )?(?:venu|passe|visite|rencontre)|comme convenu|(?:10|dix) minutes|numero.{0,30}(?:ne fonctionne plus|n est plus valable|hors service|inactif)|(?:garanti|assure).{0,14}resultat)/.test(
-      s,
-    )
-  )
-    return false;
-  if (
-    /(\bdot\b|\bveille\b|penelope|intelligence artificielle|\bia\b|instructions? internes?|chatgpt|openai|€|\beuros?\b|\bremise\b|\breduction\b|ancien numero.{0,50}(inactif|plus|marche pas|service|obsolete)|budget (disponible|estime))/.test(
-      s,
-    )
-  )
-    return false;
-  return (
-    site === "non" ||
-    !/(sans |aucun |pas (encore )?(de |un |d un |votre )?|absence (de |d un )?|manque (de |d un )?|ni |depourvu.{0,6} |n avez (toujours )?pas (de |encore de )?)(propre )?site\b|site.{0,28}(inexistant|absent|n existe pas)|premier site\b/.test(
-      s,
-    )
-  );
+  return publicIssue(s, site) ?? briefIssue(s, d);
 }

@@ -114,7 +114,13 @@ const adapter = http.createServer(async (req, res) => {
       ).rows[0].d,
     );
   }
-  assert.equal(req.method, "GET");
+  if (req.method === "POST" && table === "website_audit_run") {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    assert.equal(JSON.parse(raw).p_action, "read");
+    return send({ acquired: false, run: null });
+  }
+  assert.equal(req.method, "GET", table);
   if (table === "audit_prospections") {
     const id = url.searchParams.get("dot_opportunity_id")?.slice(3);
     return send(
@@ -153,6 +159,8 @@ const app = spawn(
     stdio: ["ignore", "pipe", "inherit"],
     env: {
       ...process.env,
+      OPENAI_API_KEY: "local-only",
+      OPENAI_BASE_URL: mock,
       VERCEL_ENV: "development",
       NEXT_TELEMETRY_DISABLED: "1",
       NEXT_PUBLIC_SUPABASE_URL: mock,
@@ -414,7 +422,7 @@ try {
   await enter(1);
   assert.equal(
     await page.getByLabel("Approche commerciale").inputValue(),
-    "Communication Web et Radio",
+    "Création de site internet",
   );
   await page
     .getByLabel("Instructions complémentaires pour Pénélope")
@@ -425,11 +433,11 @@ try {
     .getByLabel("Objet", { exact: true })
     .fill("Montrer les créations de Mode Créa");
   await button("Retravailler l’e-mail").click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector("input[maxlength='240']").value ===
-      "Une galerie à Gramat",
-  );
+  await page.getByText(/Objet conservé en révision/).waitFor();
+  await page.waitForFunction(() => Array.from(document.querySelectorAll("textarea"))
+    .some((t) => t.value === "Bonjour, un échange cette semaine ?"));
+  assert.equal(await page.getByLabel("Objet", { exact: true }).inputValue(),
+    "Montrer les créations de Mode Créa");
   await button("Restaurer la version précédente").click();
   assert.equal(
     await page.getByLabel("Objet", { exact: true }).inputValue(),
@@ -470,6 +478,7 @@ try {
   assert.equal(testCount,1);
   assert.equal(simulated,0);
   await page.reload();
+  await page.getByText(/Objet conservé en révision/).waitFor();
   await page.getByText("Historique des tests internes").click();
   await page.getByText(/Présenter votre nouvelle collection/).waitFor();
   if(process.env.DOT_SCREEN)await page.locator("details").filter({hasText:"Historique des tests internes"}).last().screenshot({path:path.join(process.env.DOT_SCREEN,"historique.png")});
@@ -519,6 +528,18 @@ try {
     await page.locator("textarea").last().inputValue(),
     emails[2].body,
   );
+  const chosen = page.getByLabel("Approche commerciale retenue");
+  assert.equal(await chosen.inputValue(), "Référencement naturel et visibilité locale");
+  await chosen.selectOption("Création de site internet");
+  await page.getByText(/Approche modifiée/).waitFor();
+  await button("Retravailler l’e-mail").click();
+  await page.waitForFunction(() => document.querySelector("input[maxlength='240']").value === "Une galerie à Gramat");
+  assert.equal(await chosen.inputValue(), "Création de site internet");
+  await button("Enregistrer le brouillon").click();
+  await button("Brouillon enregistré").waitFor();
+  await page.reload();
+  assert.equal(await chosen.inputValue(), "Création de site internet");
+  await page.getByText("Suggestion automatique de Pénélope").waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(
     await page.evaluate(

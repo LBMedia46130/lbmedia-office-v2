@@ -62,7 +62,9 @@ export default function DotProspection({
   function change(values: Partial<Draft>) {
     set({ ...work, ...values });
     ask(false);
-    notify("");
+    notify(values.orientation && (work.body || work.call || work.analysis)
+      ? "Approche modifiée. Les textes existants sont conservés. Révisez-les avec Pénélope pour appliquer ce choix."
+      : "");
     warn("");
   }
   function restore() {
@@ -162,7 +164,14 @@ export default function DotProspection({
         notify(result.message);
         router.refresh();
       } else {
-        set({ ...work, ...result.result, previous: snapshot(work) });
+        const keepSubject = action === "email" && work.subject.trim() && work.manualSubject !== false;
+        set({
+          ...work,
+          ...result.result,
+          ...(action === "email" && { manualSubject: !!keepSubject }),
+          ...(keepSubject && { subject: work.subject }),
+          previous: snapshot(work),
+        });
         notify("Proposition de Pénélope à relire. Aucun envoi effectué.");
       }
     } catch {
@@ -198,7 +207,7 @@ export default function DotProspection({
         ) : (
           <>
             <label className="block text-sm font-semibold">
-              Approche commerciale
+              Approche commerciale retenue
               <select
                 className={input}
                 value={work.orientation}
@@ -217,7 +226,7 @@ export default function DotProspection({
                 className={input}
                 maxLength={2000}
                 rows={2}
-                placeholder="Par exemple, raccourcis le message ou propose une rencontre sur place."
+                placeholder="Par exemple, raccourcis le message ou mets en avant le savoir-faire."
                 value={work.instructions}
                 onChange={(e) => change({ instructions: e.target.value })}
               />
@@ -413,9 +422,14 @@ export default function DotProspection({
                 maxLength={240}
                 readOnly={archived}
                 value={work.subject}
-                onChange={(e) => change({ subject: e.target.value })}
+                onChange={(e) => change({ subject: e.target.value, manualSubject: !!e.target.value.trim() })}
               />
             </label>
+            {!archived && work.subject.trim() && work.manualSubject !== false && (
+              <p className="text-xs text-slate-600">
+                Objet conservé en révision. Videz ce champ pour en demander un nouveau.
+              </p>
+            )}
             <label className="block text-sm font-semibold">
               Message
               <textarea

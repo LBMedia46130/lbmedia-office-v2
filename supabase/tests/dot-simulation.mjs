@@ -12,20 +12,20 @@ export const call = {
   proposition:
     "Je pourrais vous aider à présenter vos menus et vos événements en ligne et imaginer avec vous une campagne radio locale pour accompagner la reprise.",
   conclusion:
-    "Si l’idée vous intéresse, je serais heureux de passer vous rencontrer au restaurant.",
+    "Si l’idée vous intéresse, je peux vous adresser quelques pistes par e-mail.",
 };
 export const emails = [
   {
-    subject: "La reprise du Beffroi à Souillac",
-    body: "Bonjour,\n\nÀ l’occasion de la reprise du Beffroi, je vous propose de mettre en valeur vos menus et vos éventuelles animations en ligne. Une campagne radio locale pourrait aussi faire connaître la reprise.\n\nSeriez-vous disponible pour en parler au restaurant ?",
+    subject: "Le Beffroi en ligne et à la radio à Souillac",
+    body: "Bonjour,\n\nÀ l’occasion de la reprise du Beffroi, je vous propose de mettre en valeur vos menus et vos éventuelles animations en ligne. Une campagne radio locale pourrait aussi faire connaître la reprise.\n\nSouhaitez-vous que je vous adresse quelques idées ?",
   },
   {
-    subject: "Faire connaître vos créations à Gramat",
-    body: "Bonjour,\n\nÀ l’occasion de l’ouverture de votre atelier-boutique à Gramat, je me permets de vous écrire.\n\nInstallé à Saint-Céré, je dirige LBMedia, une agence de communication de proximité.\n\nPour une création sur mesure, la coupe et les finitions disent beaucoup du savoir-faire de l’atelier. Je pourrais vous accompagner pour présenter quelques pièces en ligne et faciliter les demandes d’essayage.\n\nUne campagne radio locale pourrait aussi faire connaître la boutique et vos services de retouche.\n\nSeriez-vous disponible pour en discuter à l’atelier ?\n\nBien cordialement,",
+    subject: "Un site internet pour vos créations à Gramat ?",
+    body: "Bonjour,\n\nÀ l’occasion de l’ouverture de votre atelier-boutique à Gramat, je vous propose la création d’un site internet pour présenter vos pièces sur mesure et faciliter les demandes d’essayage.\n\nJe dirige LBMedia à Saint-Céré. Je peux vous préparer gratuitement et sans engagement une première projection visuelle de la page d’accueil adaptée à vos créations.\n\nSouhaitez-vous que je vous la prépare ?",
   },
   {
-    subject: "Votre nouvelle adresse et le salon de thé à Rodez",
-    body: "Bonjour,\n\nAvec votre déménagement à Rodez et l’ouverture du salon de thé, vos clients ont deux bonnes raisons de redécouvrir votre boutique.\n\nJe vous propose de vérifier avec vous que votre nouvelle adresse et vos horaires sont cohérents en ligne, puis de mettre en valeur le salon de thé aux côtés de vos glaces artisanales.\n\nSi cette piste vous intéresse, je serais heureux d’en parler avec vous.\n\nBien cordialement,",
+    subject: "Votre visibilité sur Google à Rodez",
+    body: "Bonjour,\n\nAvec votre déménagement à Rodez et l’ouverture du salon de thé, vos clients ont deux bonnes raisons de redécouvrir votre boutique.\n\nJe vous propose de vérifier avec vous que votre nouvelle adresse et vos horaires sont cohérents sur Google, puis de mettre en valeur le salon de thé aux côtés de vos glaces artisanales.\n\nSi cette piste vous intéresse, je serais heureux d’en parler avec vous.\n\nBien cordialement,",
   },
 ];
 export const analysis = {
@@ -80,12 +80,12 @@ export const analyses = [
     signaux:
       "Dot signale une ouverture récente et suggère une création de site. Seule l’activité Web figure dans l’import.",
     potentiel:
-      "Des exemples de réalisations peuvent aider une clientèle locale à se projeter avant un essayage. L’ouverture offre aussi une occasion de parler de l’atelier à la radio.",
+      "Des exemples de réalisations peuvent aider une clientèle locale à se projeter avant un essayage. Le site pourrait faciliter les demandes.",
     besoins:
       "Montrer des créations, expliquer les retouches et faciliter les demandes d’essayage.",
-    angle: "Partir des pièces sur mesure et proposer un échange à l’atelier.",
+    angle: "Partir des pièces sur mesure et inviter à répondre par e-mail.",
     services:
-      "Galerie numérique et, en complément, possibilité d’une campagne radio de proximité.",
+      "Création d’un site internet avec galerie. Première maquette de la page d’accueil gratuite et sans engagement.",
     canal: "E-mail professionnel.",
     vigilance:
       "Aucune absence de site ni capacité financière ne sont établies.",

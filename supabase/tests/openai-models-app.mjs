@@ -130,6 +130,11 @@ for (const [path, api, body] of unavailableRoutes) {
     const { payload } = f.calls[0];
     assert.equal(payload.model, 'gpt-6.1-terra');
     assert.ok(payload.text?.format || payload.response_format);
+    if (path === 'audit-prospections/[id]/generate') {
+      assert.match(payload.messages[0].content, /Aucune visite, rencontre sur place/);
+      assert.match(payload.messages[0].content, /nomme dès l’objet la prestation/);
+      assert.match(JSON.stringify(payload.messages), /la refonte ou modernisation du site/);
+    }
     if (path.includes('web-enrichment')) assert.equal(payload.tools[0].type, 'web_search');
     assert.equal(result.status, 502);
     const response = await result.json();
@@ -148,6 +153,7 @@ test('les deux relances courtes utilisent Luna et conservent leurs formats et so
   assert.equal((await commercial.json()).followUp.emailContent, text);
   assert.equal((await social.json()).publication.follow_up_text, text);
   const [chat, responses] = f.calls.map(call => call.payload);
+  assert.match(chat.messages[0].content, /simple réponse par e-mail, puis le téléphone/);
   assert.equal(chat.model, 'gpt-6-luna');
   assert.equal(responses.model, 'gpt-6-luna');
   assert.equal(chat.reasoning_effort, 'low');
